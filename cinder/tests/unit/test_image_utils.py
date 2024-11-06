@@ -972,7 +972,9 @@ class TestUploadVolume(test.TestCase):
     @ddt.data((mock.sentinel.disk_format, mock.sentinel.disk_format, True),
               (mock.sentinel.disk_format, mock.sentinel.disk_format, False),
               ('ploop', 'parallels', True),
-              ('ploop', 'parallels', False))
+              ('ploop', 'parallels', False),
+              ('iso', 'raw', True),
+              ('gpt', 'raw', False))
     @mock.patch('cinder.image.image_utils.utils.tpool_wrap')
     @mock.patch('cinder.image.image_utils.open', new_callable=mock.mock_open)
     @mock.patch('cinder.image.image_utils.qemu_img_info')
@@ -1404,6 +1406,74 @@ class TestFetchToVolumeFormat(test.TestCase):
                                              disable_sparse=False)
         mock_check_size.assert_called_once_with(data.virtual_size,
                                                 size, image_id)
+
+    @ddt.data('iso', 'gpt')
+    @mock.patch('cinder.image.image_utils.check_available_space')
+    @mock.patch('cinder.image.image_utils.convert_image')
+    @mock.patch('cinder.image.image_utils.volume_utils.copy_volume')
+    @mock.patch(
+        'cinder.image.image_utils.replace_xenserver_image_with_coalesced_vhd')
+    @mock.patch('cinder.image.image_utils.is_xenserver_format',
+                return_value=False)
+    @mock.patch('cinder.image.image_utils.fetch')
+    @mock.patch('cinder.image.image_utils.qemu_img_info')
+    @mock.patch('cinder.image.image_utils.temporary_file')
+    def test_raw_aliases_passed_to_qemu(self, disk_format, mock_temp,
+                                        mock_info, mock_fetch, mock_is_xen,
+                                        mock_repl_xen, mock_copy,
+                                        mock_convert, mock_check_space):
+        ctxt = mock.sentinel.context
+        ctxt.user_id = mock.sentinel.user_id
+        image_service = FakeImageService(disk_format=disk_format)
+        image_id = mock.sentinel.image_id
+        dest = mock.sentinel.dest
+        volume_format = mock.sentinel.volume_format
+        blocksize = mock.sentinel.blocksize
+
+        data = mock_info.return_value
+        data.file_format = 'raw'
+        data.backing_file = None
+        data.virtual_size = 1234
+        tmp = mock_temp.return_value.__enter__.return_value
+
+        output = image_utils.fetch_to_volume_format(
+            ctxt, image_service, image_id, dest, volume_format, blocksize)
+
+        self.assertIsNone(output)
+        mock_convert.assert_called_once_with(
+            tmp, dest, volume_format, out_subformat=None, run_as_root=True,
+            src_format='raw', image_id=image_id, data=data,
+            disable_sparse=False)
+
+    @mock.patch('cinder.image.image_utils._convert_image')
+    @mock.patch('cinder.image.image_utils.check_available_space')
+    @mock.patch('cinder.image.image_utils.volume_utils.copy_volume')
+    @mock.patch(
+        'cinder.image.image_utils.replace_xenserver_image_with_coalesced_vhd')
+    @mock.patch('cinder.image.image_utils.is_xenserver_format',
+                return_value=False)
+    @mock.patch('cinder.image.image_utils.fetch')
+    @mock.patch('cinder.image.image_utils.qemu_img_info')
+    @mock.patch('cinder.image.image_utils.temporary_file')
+    def test_gpt_fetch_rejects_non_raw_qemu_format(
+            self, mock_temp, mock_info, mock_fetch, mock_is_xen,
+            mock_repl_xen, mock_copy, mock_check_space, mock_convert):
+        ctxt = mock.sentinel.context
+        ctxt.user_id = mock.sentinel.user_id
+        image_service = FakeImageService(disk_format='gpt')
+        data = mock_info.return_value
+        data.file_format = 'qcow2'
+        data.backing_file = None
+        data.virtual_size = 1234
+
+        exc = self.assertRaises(
+            exception.ImageUnacceptable,
+            image_utils.fetch_to_volume_format,
+            ctxt, image_service, mock.sentinel.image_id, mock.sentinel.dest,
+            'raw', mock.sentinel.blocksize)
+        self.assertIn('raw', str(exc))
+        self.assertIn('different format', str(exc))
+        mock_convert.assert_not_called()
 
     @ddt.data(('raw', 'qcow2', False),
               ('raw', 'raw', False),
@@ -2726,14 +2796,65 @@ class TestImageFormatCheck(test.TestCase):
 
     @ddt.data('AMI', 'ami')
     @mock.patch('cinder.image.image_utils.qemu_img_info')
-    def test_check_image_format_AMI(self, ami, mock_info):
-        """Mismatch OK in this case, see change Icde4c0f936ce."""
+    def test_check_image_format_bypass_formats(self, src_format, mock_info):
+        """Mismatch OK in this case.
+
+        For AMI see change Icde4c0f936ce. Callers must pass gpt through
+        fixup_disk_format() before this check; qemu-img sees it as raw.
+        """
         src = mock.sentinel.src
         mock_info.return_value = self.qdata
         self.qdata.file_format = 'raw'
 
-        src_format = ami
         image_utils.check_image_format(src, src_format=src_format)
+
+    def test_gpt_maps_to_raw_without_changing_the_inverse(self):
+        self.assertEqual('raw', image_utils.fixup_disk_format('gpt'))
+        self.assertEqual('raw', image_utils.fixup_disk_format('iso'))
+        self.assertEqual('vpc', image_utils.fixup_disk_format('vhd'))
+        self.assertEqual('parallels', image_utils.fixup_disk_format('ploop'))
+        self.assertEqual('qcow2', image_utils.fixup_disk_format('qcow2'))
+        self.assertEqual('raw', image_utils.fixup_disk_format('raw'))
+
+        # raw stays iso. gpt must not take that slot.
+        self.assertEqual('iso', image_utils.from_qemu_img_disk_format('raw'))
+        self.assertEqual('vhd', image_utils.from_qemu_img_disk_format('vpc'))
+        self.assertEqual(
+            'ploop', image_utils.from_qemu_img_disk_format('parallels'))
+        self.assertEqual(
+            'qcow2', image_utils.from_qemu_img_disk_format('qcow2'))
+        self.assertNotIn('gpt', image_utils.QEMU_IMG_FORMAT_MAP_INV.values())
+
+    def test_check_image_format_accepts_fixed_up_gpt(self):
+        self.qdata.file_format = 'raw'
+        image_utils.check_image_format(
+            mock.sentinel.src,
+            src_format=image_utils.fixup_disk_format('gpt'),
+            data=self.qdata)
+
+    def test_check_image_format_rejects_gpt_when_qemu_reports_other(self):
+        self.qdata.file_format = 'qcow2'
+        src_format = image_utils.fixup_disk_format('gpt')
+        self.assertEqual('raw', src_format)
+        exc = self.assertRaises(
+            exception.ImageUnacceptable,
+            image_utils.check_image_format,
+            mock.sentinel.src,
+            src_format=src_format,
+            data=self.qdata)
+        self.assertIn(src_format, str(exc))
+        self.assertIn('different format', str(exc))
+
+    def test_check_image_format_rejects_unfixed_gpt(self):
+        # gpt is not a qemu-img format. Callers fix it up to raw first.
+        self.qdata.file_format = 'raw'
+        exc = self.assertRaises(
+            exception.ImageUnacceptable,
+            image_utils.check_image_format,
+            mock.sentinel.src,
+            src_format='gpt',
+            data=self.qdata)
+        self.assertIn('gpt', str(exc))
 
     @mock.patch('cinder.image.image_utils._convert_image')
     @mock.patch('cinder.image.image_utils.check_image_format')

@@ -135,7 +135,12 @@ QEMU_IMG_FORMAT_MAP = {
     'vhd': 'vpc',
     'ploop': 'parallels',
 }
+# Build the reverse map before gpt is added. iso is the only raw entry
+# here, so raw stays iso for from_qemu_img_disk_format().
 QEMU_IMG_FORMAT_MAP_INV = {v: k for k, v in QEMU_IMG_FORMAT_MAP.items()}
+# gpt is intentional forward only. qemu-img has no gpt format, so a GPT
+# disk is passed as raw. It is not added to the reverse map.
+QEMU_IMG_FORMAT_MAP['gpt'] = 'raw'
 
 QEMU_IMG_VERSION = None
 
