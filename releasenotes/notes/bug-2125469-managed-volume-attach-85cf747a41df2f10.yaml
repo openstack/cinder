@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    `Bug #2125469 <https://bugs.launchpad.net/cinder/+bug/2125469>`_: Fixed
+    attachment failures for newly managed volumes on backends using shared
+    targets by recording the cinder-volume service UUID and shared-target
+    capability.

@@ -3250,6 +3250,12 @@ class VolumeManager(manager.CleanableManager,
 
         self._update_stats_for_managed(vol_ref)
 
+        # Set service_uuid so os-brick's guard_connection lock works
+        # correctly on shared-target backends (LP#2125469).
+        vol_ref.service_uuid = self.service_uuid
+        vol_ref.shared_targets = self._driver_shares_targets()
+        vol_ref.save()
+
         LOG.info("Manage existing volume completed successfully.",
                  resource=vol_ref)
         return vol_ref.id
