@@ -14,9 +14,6 @@
 #    under the License.
 #
 
-import random
-import time
-
 from oslo_concurrency import processutils
 from oslo_log import log as logging
 from oslo_utils import excutils
@@ -281,7 +278,7 @@ class StorwizeSVCReplicationManager(object):
         self.gmcv = StorwizeSVCReplicationGMCV(
             self.driver, replication_target, self.target_helpers)
 
-    def _run_ssh(self, cmd_list, check_exit_code=True, attempts=1):
+    def _run_ssh(self, cmd_list, check_exit_code=True):
         utils.check_ssh_injection(cmd_list)
         # TODO(vhou): We'll have a common method in ssh_utils to take
         # care of this _run_ssh method.
@@ -297,25 +294,15 @@ class StorwizeSVCReplicationManager(object):
                 privatekey=self.target.get('san_private_key', ''),
                 min_size=self.target.get('ssh_min_pool_conn', 1),
                 max_size=self.target.get('ssh_max_pool_conn', 5),)
-        last_exception = None
         try:
             with self.sshpool.item() as ssh:
-                while attempts > 0:
-                    attempts -= 1
-                    try:
-                        return processutils.ssh_execute(
-                            ssh, command, check_exit_code=check_exit_code)
-                    except Exception as e:
-                        LOG.error(str(e))
-                        last_exception = e
-                        time.sleep(random.randint(20, 500) / 100.0)
                 try:
-                    raise processutils.ProcessExecutionError(
-                        exit_code=last_exception.exit_code,
-                        stdout=last_exception.stdout,
-                        stderr=last_exception.stderr,
-                        cmd=last_exception.cmd)
-                except AttributeError:
+                    return processutils.ssh_execute(
+                        ssh, command, check_exit_code=check_exit_code)
+                except Exception as e:
+                    LOG.error(str(e))
+                    if isinstance(e, processutils.ProcessExecutionError):
+                        raise
                     raise processutils.ProcessExecutionError(
                         exit_code=-1, stdout="",
                         stderr="Error running SSH command",
