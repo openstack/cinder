@@ -3784,7 +3784,6 @@ class StorwizeSVCCommonDriver(san.SanDriver,
 
     VERSION = "2.1.2"
     VDISKCOPYOPS_INTERVAL = 600
-    DEFAULT_GR_SLEEP = random.randint(20, 500) / 100.0
 
     def __init__(self, *args, **kwargs):
         super(StorwizeSVCCommonDriver, self).__init__(*args, **kwargs)
@@ -4009,7 +4008,7 @@ class StorwizeSVCCommonDriver(san.SanDriver,
             interval=storwize_const.DEFAULT_RP_TIMEOUT)
         LOG.debug('leave: check_for_setup_error')
 
-    def _run_ssh(self, cmd_list, check_exit_code=True, attempts=1):
+    def _run_ssh(self, cmd_list, check_exit_code=True):
         cinder_utils.check_ssh_injection(cmd_list)
         command = ' '.join(cmd_list)
         if not self.sshpool:
@@ -4029,7 +4028,7 @@ class StorwizeSVCCommonDriver(san.SanDriver,
                     raise
         try:
             return self._ssh_execute(self.sshpool, command,
-                                     check_exit_code, attempts)
+                                     check_exit_code)
 
         except Exception:
             # Need to check if creating an SSHPool storwize_san_secondary_ip
@@ -4043,7 +4042,7 @@ class StorwizeSVCCommonDriver(san.SanDriver,
                                  'active': self.active_ip})
                     self.sshpool = self._set_up_sshpool(self.active_ip)
                     return self._ssh_execute(self.sshpool, command,
-                                             check_exit_code, attempts)
+                                             check_exit_code)
                 else:
                     LOG.warning('Not able to use '
                                 'storwize_san_secondary_ip since it is '
@@ -4071,46 +4070,35 @@ class StorwizeSVCCommonDriver(san.SanDriver,
 
         return sshpool
 
-    def _ssh_execute(self, sshpool, command,
-                     check_exit_code=True, attempts=1):
-        try:
-            with sshpool.item() as ssh:
-                while attempts > 0:
-                    attempts -= 1
-                    try:
-                        return processutils.ssh_execute(
-                            ssh,
-                            command,
-                            check_exit_code=check_exit_code,
-                            sanitize_stdout=False)
-                    except Exception as e:
-                        LOG.error('Error has occurred: %s', e)
-                        last_exception = e
-                        time.sleep(self.DEFAULT_GR_SLEEP)
-                    try:
-                        std_err = last_exception.stderr
-                        if std_err is not None and not self._is_ascii(std_err):
-                            std_err = encodeutils.safe_decode(std_err,
-                                                              errors='ignore')
-                            LOG.error("The stderr has non-ascii characters. "
-                                      "Please check the error code.\n"
-                                      "Stderr: %s", std_err)
-                            std_err = std_err.split()[0]
-                        raise processutils.ProcessExecutionError(
-                            exit_code=last_exception.exit_code,
-                            stdout=last_exception.stdout,
-                            stderr=std_err,
-                            cmd=last_exception.cmd)
-                    except AttributeError:
-                        raise processutils.ProcessExecutionError(
-                            exit_code=-1,
-                            stdout="",
-                            stderr="Error running SSH command",
-                            cmd=command)
-
-        except Exception:
-            with excutils.save_and_reraise_exception():
-                LOG.error("Error running SSH command: %s", command)
+    def _ssh_execute(self, sshpool, command, check_exit_code=True):
+        with sshpool.item() as ssh:
+            try:
+                return processutils.ssh_execute(
+                    ssh,
+                    command,
+                    check_exit_code=check_exit_code,
+                    sanitize_stdout=False)
+            except Exception as e:
+                LOG.error('Error has occurred: %s', e)
+                if not isinstance(e, processutils.ProcessExecutionError):
+                    raise processutils.ProcessExecutionError(
+                        exit_code=-1,
+                        stdout="",
+                        stderr="Error running SSH command",
+                        cmd=command)
+                std_err = e.stderr
+                if std_err is None or self._is_ascii(std_err):
+                    raise
+                std_err = encodeutils.safe_decode(std_err, errors='ignore')
+                LOG.error("The stderr has non-ascii characters. "
+                          "Please check the error code.\n"
+                          "Stderr: %s", std_err)
+                parts = std_err.split()
+                raise processutils.ProcessExecutionError(
+                    exit_code=e.exit_code,
+                    stdout=e.stdout,
+                    stderr=parts[0] if parts else "",
+                    cmd=e.cmd)
 
     def _is_ascii(self, value):
         try:
