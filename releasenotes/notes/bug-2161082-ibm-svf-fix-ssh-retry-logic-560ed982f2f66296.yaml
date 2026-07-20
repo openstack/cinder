@@ -1,0 +1,16 @@
+---
+fixes:
+  - |
+    IBM Spectrum Virtualize Family driver `Bug #2161082
+    <https://bugs.launchpad.net/cinder/+bug/2161082>`_:
+    Fixed the SSH command execution so that a failed command raises its
+    error immediately instead of first sleeping for a random delay, which
+    slowed down concurrent operations such as volume attach and detach.
+    The SSH retry loops in the common driver and in the replication manager
+    were also removed, along with the unused ``attempts`` parameter. The loop
+    in the common driver raised the error on the first failure, so it never
+    retried a command. The one in the replication manager could retry, but no
+    caller passed ``attempts``, so it always had its default value of 1.
+    Each command is now executed once. Retrying a failed command is not safe
+    in general because some commands may not be idempotent, so retries remain
+    the responsibility of the individual operations that can handle them.
