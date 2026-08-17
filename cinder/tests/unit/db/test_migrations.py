@@ -127,20 +127,6 @@ class CinderModelsMigrationsSync(test_migrations.ModelsMigrationsSync):
         or a list of tuples:
         https://alembic.sqlalchemy.org/en/latest/api/autogenerate.html#getting-diffs
         """
-        # TODO: (D Release) Remove this method and its usage
-        def ignore_leftover_nested_quota(element):
-            operation = element[0]
-            if operation == 'remove_column':
-                table, column = element[2], element[3].name
-                return (table, column) in (('quotas', 'allocated'),
-                                           ('reservations', 'allocated_id'))
-            if operation == 'remove_index':
-                return element[1].name == 'ix_reservations_allocated_id'
-            if operation == 'remove_fk':
-                return (element[1].table.name == 'reservations'
-                        and element[1].column_keys == ['allocated_id'])
-            return False
-
         # NOTE(sdodsley): The initial migration creates the 'deleted' column
         # of these tables with 'create_constraint=True', whereas none of the
         # corresponding models specify 'create_constraint', which has
@@ -200,9 +186,6 @@ class CinderModelsMigrationsSync(test_migrations.ModelsMigrationsSync):
                     ('encryption', 'provider'),
                     ('encryption', 'control_location'),
                 }
-
-            if ignore_leftover_nested_quota(element):
-                return False
 
             if ignore_check_constraints(element):
                 return False
@@ -284,9 +267,8 @@ class MigrationsWalk(
         # a default on the OVO, the ORM, and the DB engine.
         '9ab1b092a404',
         # Removing allocated_id and allocated columns is acceptable now since
-        # we stopped using them in the code on the previous release.
-        # TODO: (D Release) Uncomment next line
-        # 'afd7494d43b7',
+        # we stopped using them many releases ago.
+        'afd7494d43b7',
     ]
     FORBIDDEN_METHODS = ('alembic.operations.Operations.alter_column',
                          'alembic.operations.Operations.drop_column',
@@ -447,55 +429,13 @@ class MigrationsWalk(
                         'backups',
                         'backups_volume_id_data_timestamp_idx')
                         )
-    # TODO: (D Release) Uncomment method _check_afd7494d43b7 and create a
-    # migration with hash afd7494d43b7 using the following command:
-    #   $ tox -e venv -- alembic -c cinder/db/alembic.ini revision \
-    #     --rev-id afd7494d43b7  -m 'drop quota leftovers'
-    # Then replace the upgrade method in file
-    # cinder/db/migrations/versions/afd7494d43b7_drop_quota_leftovers.py with
-    # the uncommented upgrade method below, removing the unused sqlalchemy
-    # import and adding "from oslo_db.sqlalchemy import utils as db_utils"
-    #
-    # def _check_afd7494d43b7(self, connection):
-    #     """Test drop allocated related columns."""
-    #     reservations = db_utils.get_table(connection, 'reservations')
-    #     self.assertNotIn('allocated_id', reservations.c)
-    #     quotas = db_utils.get_table(connection, 'quotas')
-    #     self.assertNotIn('allocated', quotas.c)
-    #
-    # def upgrade():
-    #     connection = op.get_bind()
-    #     # SQLite doesn't support dropping columns, so we use a workaround
-    #     if connection.engine.name == 'sqlite':
-    #         with op.batch_alter_table('reservations') as batch_op:
-    #             batch_op.drop_index(op.f('ix_reservations_allocated_id'))
-    #             batch_op.drop_column('allocated_id')
-    #         with op.batch_alter_table('quotas') as batch_op:
-    #             batch_op.drop_column('allocated')
-    #
-    #     else:
-    #         # The foreign key is unnamed and Cinder doesn't set a naming
-    #         # convention, so the name was decided by the DB engine on
-    #         #  creation, and each engine uses a different convention, so we
-    #         # find out the name.
-    #         fk_name = db_utils.get_foreign_key_constraint_name(
-    #             connection, 'reservations', 'allocated_id')
-    #         op.drop_constraint(fk_name, 'reservations', type_='foreignkey')
-    #
-    #         # Find out the name of the index as well
-    #         indexes_names = db_utils.get_indexes(connection, 'reservations')
-    #         index_name = [idx['name']
-    #                       for idx in indexes_names
-    #                       if idx['column_names'] == ['allocated_id']]
-    #         # There HAS to be an index, but just to be safe...
-    #         if index_name:
-    #             # Use op.f to indicate that the index name already has the
-    #             # naming convention applied to it.
-    #             op.drop_index(op.f(index_name[0]), table_name='reservations')
-    #
-    #         op.drop_column('reservations', 'allocated_id')
-    #         op.drop_column('quotas', 'allocated')
-    #
+
+    def _check_afd7494d43b7(self, connection):
+        """Test drop allocated related columns."""
+        reservations = db_utils.get_table(connection, 'reservations')
+        self.assertNotIn('allocated_id', reservations.c)
+        quotas = db_utils.get_table(connection, 'quotas')
+        self.assertNotIn('allocated', quotas.c)
 
 
 class TestMigrationsWalkSQLite(
