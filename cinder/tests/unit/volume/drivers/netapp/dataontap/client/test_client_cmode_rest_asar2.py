@@ -968,12 +968,28 @@ class NetAppRestCmodeASAr2ClientTestCase(test.TestCase):
 
     @mock.patch(
         'cinder.volume.drivers.netapp.dataontap.client.'
-        'client_cmode_rest_asar2.RestClientASAr2._lun_update_by_path'
-    )
+        'client_cmode_rest_asar2.RestClientASAr2.send_request')
+    def test_resizes_lun_by_uuid(self, mock_send_request):
+        self.client._get_backend_storage_unit = mock.Mock(
+            return_value=fake.LUN_NAME)
+
+        self.client.do_direct_resize(fake.LUN_PATH, 10, uuid=fake.UUID1)
+
+        self.client._get_backend_storage_unit.assert_called_once_with(
+            fake.LUN_PATH)
+        mock_send_request.assert_called_once_with(
+            '/storage/luns/%s' % fake.UUID1, 'patch',
+            body={'space.size': 10})
+
+    @mock.patch(
+        'cinder.volume.drivers.netapp.dataontap.client.'
+        'client_cmode_rest_asar2.RestClientASAr2._lun_update_by_path')
     def test_resize_lun_with_invalid_path(self, mock_lun_update_by_path):
         self.client._get_backend_storage_unit = mock.Mock(
             return_value=None)
-        self.client.do_direct_resize('/vol/vol1/invalid_lun', 53)
+        self.assertRaises(
+            netapp_utils.NetAppDriverException,
+            self.client.do_direct_resize, '/vol/vol1/invalid_lun', 53)
         self.client._get_backend_storage_unit.assert_called_once_with(
             '/vol/vol1/invalid_lun')
         mock_lun_update_by_path.assert_not_called()

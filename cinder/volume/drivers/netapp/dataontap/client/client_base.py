@@ -263,8 +263,8 @@ class Client(object, metaclass=volume_utils.TraceWrapperMetaclass):
                'initiator': initiator})
         self.connection.invoke_successfully(igroup_add, True)
 
-    def do_direct_resize(self, path, new_size_bytes, force=True):
-        """Resize the LUN."""
+    def do_direct_resize(self, path, new_size_bytes, force=True, uuid=None):
+        """Resize the LUN. ZAPI uses path and ignores uuid."""
         seg = path.split("/")
         LOG.info("Resizing LUN %s directly to new size.", seg[-1])
         lun_resize = netapp_api.NaElement.create_node_with_children(

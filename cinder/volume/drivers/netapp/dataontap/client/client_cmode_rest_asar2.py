@@ -313,13 +313,19 @@ class RestClientASAr2(client_cmode_rest.RestClient,
         namespace_name = self._get_backend_storage_unit(path)
         return super().get_namespace_map(namespace_name)
 
-    def do_direct_resize(self, path, new_size_bytes, force=True):
+    def do_direct_resize(self, path, new_size_bytes, force=True, uuid=None):
         """Resize the LUN."""
         lun_name = self._get_backend_storage_unit(path)
-        if lun_name is not None:
-            LOG.info('Resizing LUN %s directly to new size.', lun_name)
-            body = {'name': lun_name, 'space.size': new_size_bytes}
-            self._lun_update_by_path(lun_name, body)
+        if lun_name is None:
+            msg = _('Could not find LUN %s to resize.') % path
+            raise netapp_utils.NetAppDriverException(msg)
+        LOG.info('Resizing LUN %s directly to new size.', lun_name)
+        body = {'space.size': new_size_bytes}
+        if uuid:
+            self.send_request('/storage/luns/%s' % uuid, 'patch', body=body)
+            return
+        body['name'] = lun_name
+        self._lun_update_by_path(lun_name, body)
 
     def namespace_resize(self, path, new_size_bytes):
         """Resize the namespace."""

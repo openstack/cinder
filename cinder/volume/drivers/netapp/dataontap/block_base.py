@@ -813,13 +813,16 @@ class NetAppBlockStorageLibrary(
 
         ontap_version = self.zapi_client.get_ontap_version(cached=True)
 
+        lun_uuid = lun.metadata.get('UUID')
         if ontap_version >= (9, 5, 0):
-            self.zapi_client.do_direct_resize(path, new_size_bytes)
+            self.zapi_client.do_direct_resize(
+                path, new_size_bytes, uuid=lun_uuid)
         else:
             lun_geometry = self.zapi_client.get_lun_geometry(path)
             if (lun_geometry and int(lun_geometry.get("max_resize", 0)) >=
                     int(new_size_bytes)):
-                self.zapi_client.do_direct_resize(path, new_size_bytes)
+                self.zapi_client.do_direct_resize(
+                    path, new_size_bytes, uuid=lun_uuid)
             else:
                 if volume['attach_status'] != 'detached':
                     msg = _('Volume %(vol_id)s cannot be resized from '

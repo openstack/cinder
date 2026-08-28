@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    NetApp ONTAP REST driver: Fixed clone verification that used a
+    name-filtered collection GET (``/storage/luns?name=...``) after
+    ``POST /storage/luns``. That catalog can miss a LUN that exists,
+    causing a false "LUN not found" failure. Clone creation now reads
+    the LUN UUID from the POST ``Location`` header
+    (``/storage/luns/<uuid>``) and verifies or resizes with a
+    primary-key GET/PATCH on that UUID.

@@ -818,6 +818,7 @@ class NetAppRestApiServerTests(test.TestCase):
         response = mock.Mock()
         response.content = resp_content
         response.status_code = 10
+        response.headers = {'Location': '/api/storage/luns/fake-uuid'}
         mock_post = mock.Mock(return_value=response)
         mock_get_request_method = self.mock_object(
             self.rest_client, '_get_request_method', mock.Mock(
@@ -833,6 +834,9 @@ class NetAppRestApiServerTests(test.TestCase):
         expected_res = 'fake_loads_response' if resp_content else {}
         self.assertEqual(expected_res, res)
         self.assertEqual(10, code)
+        self.assertEqual(
+            '/api/storage/luns/fake-uuid',
+            self.rest_client.get_last_location())
         self.assertEqual(bool(body), mock_json_dumps.called)
         self.assertEqual(bool(resp_content), mock_json_loads.called)
         mock_build_session.assert_called_once_with(zapi_fakes.FAKE_HEADERS)
