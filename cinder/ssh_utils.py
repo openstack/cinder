@@ -18,9 +18,12 @@
 
 """Utilities related to SSH connection management."""
 
+import collections
+from contextlib import contextmanager
 import os
+import queue
+import threading
 
-from eventlet import pools
 from oslo_config import cfg
 from oslo_log import log as logging
 from oslo_utils import excutils
@@ -55,8 +58,121 @@ CONF = cfg.CONF
 CONF.register_opts(ssh_opts)
 
 
-class SSHPool(pools.Pool):
-    """A simple eventlet pool to hold ssh connections."""
+class Pool(object):
+    """A thread-safe pool that limits and reuses a set of resources.
+
+    This is a threading-based replacement for ``eventlet.pools.Pool`` that
+    keeps the same public interface (:meth:`get`, :meth:`put`, :meth:`item`,
+    :meth:`resize`, :meth:`free`, :meth:`waiting`).  It relies only on the
+    standard library ``queue`` and ``threading`` modules, so it behaves
+    correctly under native threads as well as under eventlet monkey patching.
+
+    Subclasses must implement :meth:`create` to build a new pool item, or a
+    ``create`` callable can be passed to the constructor.
+    """
+
+    def __init__(self, min_size=0, max_size=4, order_as_stack=False,
+                 create=None):
+        self.min_size = min_size
+        self.max_size = max_size
+        self.order_as_stack = order_as_stack
+        self.current_size = 0
+        self.free_items = collections.deque()
+        # Reentrant so that subclass overrides of get()/put() can hold the
+        # lock while calling into the base implementations.
+        self._lock = threading.RLock()
+        # Rendezvous channel used to hand a returned item directly to a
+        # caller that is blocked in get() waiting for one to free up.
+        self._channel = queue.Queue()
+        self._waiters = 0
+
+        if create is not None:
+            self.create = create
+
+        for _x in range(min_size):
+            self.current_size += 1
+            self.free_items.append(self.create())
+
+    def get(self):
+        """Return an item from the pool, blocking until one is available."""
+        with self._lock:
+            if self.free_items:
+                return self.free_items.popleft()
+            self.current_size += 1
+            if self.current_size <= self.max_size:
+                create_new = True
+            else:
+                # We are at capacity; reserve nothing and wait for an item
+                # to be returned by another caller.
+                self.current_size -= 1
+                self._waiters += 1
+                create_new = False
+
+        if create_new:
+            try:
+                return self.create()
+            except Exception:
+                with self._lock:
+                    self.current_size -= 1
+                raise
+
+        # Block until a put() hands an item off to us.  The waiter count is
+        # decremented by the putter at the moment the item is assigned, so we
+        # must not touch it here.
+        return self._channel.get()
+
+    @contextmanager
+    def item(self):
+        """Get an item out of the pool, for use with a with statement."""
+        obj = self.get()
+        try:
+            yield obj
+        finally:
+            self.put(obj)
+
+    def put(self, item):
+        """Put an item back into the pool, when done."""
+        with self._lock:
+            if self.current_size > self.max_size:
+                self.current_size -= 1
+                return
+
+            if self._waiters > 0:
+                # Hand the item directly to a blocked get() caller.
+                self._waiters -= 1
+                self._channel.put(item)
+                return
+
+            if self.order_as_stack:
+                self.free_items.appendleft(item)
+            else:
+                self.free_items.append(item)
+
+    def resize(self, new_size):
+        """Resize the pool to *new_size*."""
+        self.max_size = new_size
+
+    def free(self):
+        """Return the number of free items in the pool."""
+        with self._lock:
+            return len(self.free_items) + self.max_size - self.current_size
+
+    def waiting(self):
+        """Return the number of callers waiting for a pool item."""
+        with self._lock:
+            return self._waiters
+
+    def create(self):
+        """Generate a new pool item.
+
+        Either this method must be overridden in a subclass or the pool must
+        be constructed with the ``create`` argument.
+        """
+        raise NotImplementedError("Implement in subclass")
+
+
+class SSHPool(Pool):
+    """A simple thread-safe pool to hold ssh connections."""
 
     def __init__(self, ip, port, conn_timeout, login, password=None,
                  privatekey=None, *args, **kwargs):
@@ -189,21 +305,24 @@ class SSHPool(pools.Pool):
             LOG.error("Create new item in SSHPool failed.")
             with excutils.save_and_reraise_exception():
                 if conn:
-                    self.current_size -= 1
+                    with self._lock:
+                        self.current_size -= 1
         return new_conn
 
     def put(self, conn):
-        # If we are have more connections than we should just close it
-        if self.current_size > self.max_size:
-            conn.close()
-            self.current_size -= 1
-            return
-        super(SSHPool, self).put(conn)
+        with self._lock:
+            # If we have more connections than we should just close it
+            if self.current_size > self.max_size:
+                conn.close()
+                self.current_size -= 1
+                return
+            super(SSHPool, self).put(conn)
 
     def remove(self, ssh):
         """Close an ssh client and remove it from free_items."""
         ssh.close()
-        if ssh in self.free_items:
-            self.free_items.remove(ssh)
-            if self.current_size > 0:
-                self.current_size -= 1
+        with self._lock:
+            if ssh in self.free_items:
+                self.free_items.remove(ssh)
+                if self.current_size > 0:
+                    self.current_size -= 1

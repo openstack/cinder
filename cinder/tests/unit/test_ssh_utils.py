@@ -10,6 +10,9 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import itertools
+import threading
+import time
 from unittest import mock
 import uuid
 
@@ -413,3 +416,161 @@ class SSHPoolTestCase(test.TestCase):
                           '192.0.2.1', 22, 10,
                           'test',
                           password='hello')
+
+
+class PoolTestCase(test.TestCase):
+    """Unit test for the generic threading-based resource Pool."""
+
+    def _create_pool(self, min_size=0, max_size=4, order_as_stack=False):
+        """Return a Pool whose create() hands out distinct string items."""
+        counter = itertools.count()
+        return ssh_utils.Pool(min_size=min_size,
+                              max_size=max_size,
+                              order_as_stack=order_as_stack,
+                              create=lambda: 'item-%d' % next(counter))
+
+    def test_pool_create_not_implemented(self):
+        # Without a create callable or subclass override, create() must fail.
+        pool = ssh_utils.Pool()
+        self.assertRaises(NotImplementedError, pool.create)
+
+    def test_pool_min_size_prepopulates(self):
+        create = mock.Mock(side_effect=[mock.sentinel.a,
+                                        mock.sentinel.b,
+                                        mock.sentinel.c])
+        pool = ssh_utils.Pool(min_size=3, max_size=5, create=create)
+
+        self.assertEqual(3, pool.current_size)
+        self.assertEqual(3, create.call_count)
+        self.assertEqual([mock.sentinel.a, mock.sentinel.b, mock.sentinel.c],
+                         list(pool.free_items))
+
+    def test_pool_get_creates_up_to_max_size(self):
+        pool = self._create_pool(min_size=0, max_size=2)
+
+        first = pool.get()
+        second = pool.get()
+
+        self.assertNotEqual(first, second)
+        self.assertEqual(2, pool.current_size)
+
+    def test_pool_get_reuses_returned_item(self):
+        pool = self._create_pool(min_size=1, max_size=2)
+
+        first = pool.get()
+        pool.put(first)
+
+        self.assertEqual(first, pool.get())
+        # The item was reused, not recreated, so we are still at one.
+        self.assertEqual(1, pool.current_size)
+
+    def test_pool_get_create_failure_restores_size(self):
+        def boom():
+            raise RuntimeError('no soup for you')
+
+        pool = ssh_utils.Pool(min_size=0, max_size=1, create=boom)
+
+        self.assertRaises(RuntimeError, pool.get)
+        # A failed create() must not leak a reserved slot.
+        self.assertEqual(0, pool.current_size)
+
+    def test_pool_put_returns_item_to_free_items(self):
+        pool = self._create_pool(min_size=0, max_size=2)
+
+        item = pool.get()
+        self.assertNotIn(item, pool.free_items)
+        pool.put(item)
+        self.assertIn(item, pool.free_items)
+
+    def test_pool_put_over_max_size_is_discarded(self):
+        pool = self._create_pool(min_size=2, max_size=2)
+        self.assertEqual(2, pool.current_size)
+
+        item = pool.get()
+        pool.resize(1)
+        pool.put(item)
+
+        # The pool is now over the new max_size, so the item is dropped.
+        self.assertEqual(1, pool.current_size)
+        self.assertNotIn(item, pool.free_items)
+
+    def test_pool_item_context_manager(self):
+        pool = self._create_pool(min_size=1, max_size=1)
+
+        with pool.item() as obj:
+            self.assertNotIn(obj, pool.free_items)
+        # Leaving the context returns the item to the pool.
+        self.assertIn(obj, pool.free_items)
+
+    def test_pool_default_order_is_fifo(self):
+        pool = self._create_pool(min_size=0, max_size=4)
+
+        first = pool.get()
+        second = pool.get()
+        pool.put(first)
+        pool.put(second)
+
+        self.assertEqual(first, pool.get())
+        self.assertEqual(second, pool.get())
+
+    def test_pool_order_as_stack_reuses_most_recent(self):
+        pool = self._create_pool(min_size=0, max_size=4, order_as_stack=True)
+
+        first = pool.get()
+        second = pool.get()
+        pool.put(first)
+        pool.put(second)
+
+        # order_as_stack acts as a LIFO stack.
+        self.assertEqual(second, pool.get())
+        self.assertEqual(first, pool.get())
+
+    def test_pool_free(self):
+        pool = self._create_pool(min_size=2, max_size=4)
+
+        # 2 free items + 2 unused slots.
+        self.assertEqual(4, pool.free())
+        pool.get()
+        # 1 free item + 2 unused slots.
+        self.assertEqual(3, pool.free())
+
+    def test_pool_resize(self):
+        pool = self._create_pool(max_size=4)
+
+        self.assertEqual(4, pool.max_size)
+        pool.resize(2)
+        self.assertEqual(2, pool.max_size)
+
+    def test_pool_get_blocks_until_item_returned(self):
+        pool = self._create_pool(min_size=0, max_size=1)
+
+        first = pool.get()
+        self.assertEqual(1, pool.current_size)
+        self.assertEqual(0, pool.waiting())
+
+        got = []
+        started = threading.Event()
+
+        def worker():
+            started.set()
+            got.append(pool.get())
+
+        t = threading.Thread(target=worker)
+        t.start()
+        started.wait()
+
+        # The worker should block in get() since we are at max_size.
+        for _ in range(500):
+            if pool.waiting():
+                break
+            time.sleep(0.01)
+        self.assertEqual(1, pool.waiting())
+        self.assertEqual([], got)
+
+        # Returning the item hands it directly to the waiting caller.
+        pool.put(first)
+        t.join(timeout=5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual([first], got)
+        self.assertEqual(0, pool.waiting())
+        self.assertEqual(1, pool.current_size)
