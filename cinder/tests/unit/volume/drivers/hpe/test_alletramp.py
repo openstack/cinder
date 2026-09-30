@@ -876,6 +876,268 @@ class TestHPEAlletraMPDriverBase(test.TestCase):
             self.assertEqual(result, expected_result)
             mock_create.assert_called_once_with(self.vol, self.vol_other)
 
+    def test_create_cloned_volume_uses_online_clone_for_same_size(self):
+        self.vol.size = 2
+        self.vol_other.size = 2
+        self.vol_other.status = 'available'
+        vol_name = self.service._get_alletramp_vol_name(self.vol)
+        expected_model_update = {'provider_location': self.service.id}
+
+        with mock.patch.object(self.service.session_mgr,
+                               'ensure_session') as mock_ensure_session, \
+                mock.patch.object(self.service,
+                                  '_is_chap_enabled_clone_source',
+                                  return_value=False), \
+                mock.patch.object(self.service,
+                                  '_volume_of_replicated_type',
+                                  return_value=False), \
+                mock.patch.object(self.service,
+                                  '_perform_online_clone',
+                                  return_value=expected_model_update) as \
+                mock_perform_online_clone, \
+                mock.patch.object(self.service,
+                                  'create_volume') as mock_create_volume, \
+                mock.patch.object(
+                    self.service,
+                    '_copy_cloned_volume_and_wait') as mock_copy_wait, \
+                mock.patch.object(self.service,
+                                  '_update_clone_replication') as \
+                mock_update_clone_replication:
+            result = self.service.create_cloned_volume(
+                self.vol, self.vol_other)
+
+            self.assertEqual(expected_model_update, result)
+            mock_ensure_session.assert_called_once_with()
+            mock_perform_online_clone.assert_called_once_with(
+                self.vol, self.vol_other, vol_name)
+            mock_create_volume.assert_not_called()
+            mock_copy_wait.assert_not_called()
+            mock_update_clone_replication.assert_not_called()
+
+    def test_create_cloned_volume_waits_for_different_size_clone(self):
+        self.vol.size = 5
+        self.vol_other.size = 2
+        self.vol_other.status = 'available'
+        vol_name = self.service._get_alletramp_vol_name(self.vol)
+        src_vol_name = self.service._get_alletramp_vol_name(self.vol_other)
+        create_model_update = {'provider_location': self.service.id}
+        expected_model_update = {'replication_status': 'disabled'}
+
+        with mock.patch.object(self.service.session_mgr,
+                               'ensure_session') as mock_ensure_session, \
+                mock.patch.object(self.service,
+                                  '_is_chap_enabled_clone_source',
+                                  return_value=False), \
+                mock.patch.object(self.service,
+                                  '_volume_of_replicated_type',
+                                  return_value=False), \
+                mock.patch.object(self.service,
+                                  '_perform_online_clone') as \
+                mock_perform_online_clone, \
+                mock.patch.object(self.service,
+                                  'create_volume',
+                                  return_value=create_model_update) as \
+                mock_create_volume, \
+                mock.patch.object(
+                    self.service,
+                    '_copy_cloned_volume_and_wait') as mock_copy_wait, \
+                mock.patch.object(self.service,
+                                  '_update_clone_replication',
+                                  return_value=expected_model_update) as \
+                mock_update_clone_replication:
+            result = self.service.create_cloned_volume(
+                self.vol, self.vol_other)
+
+            self.assertEqual(expected_model_update, result)
+            mock_ensure_session.assert_called_once_with()
+            mock_perform_online_clone.assert_not_called()
+            mock_create_volume.assert_called_once_with(
+                self.vol, perform_replica=False)
+            mock_copy_wait.assert_called_once_with(
+                self.vol, src_vol_name, vol_name)
+            mock_update_clone_replication.assert_called_once_with(
+                self.vol, create_model_update)
+
+    def test_create_cloned_volume_waits_for_replicated_backup_source(self):
+        self.vol.size = 2
+        self.vol_other.size = 2
+        self.vol_other.status = 'backing-up'
+        vol_name = self.service._get_alletramp_vol_name(self.vol)
+        src_vol_name = self.service._get_alletramp_vol_name(self.vol_other)
+        create_model_update = {'provider_location': self.service.id}
+        expected_model_update = {'replication_status': 'enabled'}
+
+        with mock.patch.object(self.service.session_mgr,
+                               'ensure_session') as mock_ensure_session, \
+                mock.patch.object(self.service,
+                                  '_is_chap_enabled_clone_source',
+                                  return_value=False), \
+                mock.patch.object(self.service,
+                                  '_volume_of_replicated_type',
+                                  return_value=True), \
+                mock.patch.object(self.service,
+                                  '_perform_online_clone') as \
+                mock_perform_online_clone, \
+                mock.patch.object(self.service,
+                                  'create_volume',
+                                  return_value=create_model_update) as \
+                mock_create_volume, \
+                mock.patch.object(
+                    self.service,
+                    '_copy_cloned_volume_and_wait') as mock_copy_wait, \
+                mock.patch.object(self.service,
+                                  '_update_clone_replication',
+                                  return_value=expected_model_update) as \
+                mock_update_clone_replication:
+            result = self.service.create_cloned_volume(
+                self.vol, self.vol_other)
+
+            self.assertEqual(expected_model_update, result)
+            mock_ensure_session.assert_called_once_with()
+            mock_perform_online_clone.assert_not_called()
+            mock_create_volume.assert_called_once_with(
+                self.vol, perform_replica=False)
+            mock_copy_wait.assert_called_once_with(
+                self.vol, src_vol_name, vol_name)
+            mock_update_clone_replication.assert_called_once_with(
+                self.vol, create_model_update)
+
+    def test_create_cloned_volume_waits_for_chap_backup_source(self):
+        self.vol.size = 2
+        self.vol_other.size = 2
+        self.vol_other.status = 'backing-up'
+        vol_name = self.service._get_alletramp_vol_name(self.vol)
+        src_vol_name = self.service._get_alletramp_vol_name(self.vol_other)
+        create_model_update = {'provider_location': self.service.id}
+        expected_model_update = {'replication_status': 'disabled'}
+
+        with mock.patch.object(self.service.session_mgr,
+                               'ensure_session') as mock_ensure_session, \
+                mock.patch.object(self.service,
+                                  '_is_chap_enabled_clone_source',
+                                  return_value=True) as mock_is_chap, \
+                mock.patch.object(self.service,
+                                  '_volume_of_replicated_type',
+                                  return_value=False), \
+                mock.patch.object(self.service,
+                                  '_perform_online_clone') as \
+                mock_perform_online_clone, \
+                mock.patch.object(self.service,
+                                  'create_volume',
+                                  return_value=create_model_update) as \
+                mock_create_volume, \
+                mock.patch.object(
+                    self.service,
+                    '_copy_cloned_volume_and_wait') as mock_copy_wait, \
+                mock.patch.object(self.service,
+                                  '_update_clone_replication',
+                                  return_value=expected_model_update) as \
+                mock_update_clone_replication:
+            result = self.service.create_cloned_volume(
+                self.vol, self.vol_other)
+
+            self.assertEqual(expected_model_update, result)
+            mock_ensure_session.assert_called_once_with()
+            mock_is_chap.assert_called_once_with(src_vol_name, self.vol_other)
+            mock_perform_online_clone.assert_not_called()
+            mock_create_volume.assert_called_once_with(
+                self.vol, perform_replica=False)
+            mock_copy_wait.assert_called_once_with(
+                self.vol, src_vol_name, vol_name)
+            mock_update_clone_replication.assert_called_once_with(
+                self.vol, create_model_update)
+
+    def test_perform_online_clone_returns_without_waiting(self):
+        vol_name = self.service._get_alletramp_vol_name(self.vol)
+        type_info = {
+            'cpg': HPE3PAR_CPG,
+            'qos': {'maxIOPS': '100'},
+            'vvs_name': 'vvs-test',
+            'hpe3par_keys': {},
+            'volume_type': None,
+            'snap_cpg': HPE3PAR_CPG_SNAP,
+            'tpvv': True,
+            'tdvv': False,
+        }
+        snapshot = {'name': 'tss-source'}
+        expected_model_update = {'host': FAKE_CINDER_HOST}
+
+        with mock.patch.object(self.service,
+                               'get_volume_settings_from_type',
+                               return_value=type_info) as \
+                mock_get_volume_settings, \
+                mock.patch.object(self.service,
+                                  '_create_temp_snapshot',
+                                  return_value=snapshot) as \
+                mock_create_temp_snapshot, \
+                mock.patch.object(self.service,
+                                  '_build_clone_comment',
+                                  return_value='clone comment') as \
+                mock_build_clone_comment, \
+                mock.patch.object(alletramp_service.VolumeWorkflow,
+                                  'copy_volume',
+                                  return_value={'taskid': 123},
+                                  create=True) as \
+                mock_copy_volume, \
+                mock.patch.object(self.service,
+                                  '_wait_for_task_completion') as \
+                mock_wait_for_task, \
+                mock.patch.object(
+                    self.service,
+                    '_add_volume_to_volume_set_or_cleanup') as \
+                mock_add_volume_to_volume_set, \
+                mock.patch.object(self.service,
+                                  '_volume_of_hpe_tiramisu_type',
+                                  return_value=False) as \
+                mock_volume_of_hpe_tiramisu_type, \
+                mock.patch.object(self.service,
+                                  '_get_model_update',
+                                  return_value=expected_model_update) as \
+                mock_get_model_update:
+            result = self.service._perform_online_clone(
+                self.vol, self.vol_other, vol_name)
+
+            self.assertEqual(expected_model_update, result)
+            mock_get_volume_settings.assert_called_once_with(self.vol)
+            mock_create_temp_snapshot.assert_called_once_with(self.vol_other)
+            mock_build_clone_comment.assert_called_once_with(
+                self.vol, None, type_info['vvs_name'], type_info['qos'])
+            mock_copy_volume.assert_called_once_with(
+                snapshot['name'], vol_name, HPE3PAR_CPG,
+                {'tpvv': True, 'online': True})
+            mock_wait_for_task.assert_not_called()
+            mock_add_volume_to_volume_set.assert_called_once_with(
+                self.vol, vol_name, HPE3PAR_CPG, type_info['vvs_name'],
+                type_info['qos'], None, error_formatter=mock.ANY)
+            mock_volume_of_hpe_tiramisu_type.assert_called_once_with(
+                self.vol)
+            mock_get_model_update.assert_called_once_with(
+                self.vol['host'], HPE3PAR_CPG, replication=False,
+                provider_location=self.service.id, hpe_tiramisu=False)
+
+    def test_copy_cloned_volume_and_wait_waits_for_task_completion(self):
+        task_id = 123
+        src_vol_name = self.service._get_alletramp_vol_name(self.vol_other)
+        vol_name = self.service._get_alletramp_vol_name(self.vol)
+
+        with mock.patch.object(alletramp_service.VolumeWorkflow,
+                               'copy_volume',
+                               return_value={'taskid': task_id},
+                               create=True) as \
+                mock_copy_volume, \
+                mock.patch.object(
+                    self.service,
+                    '_wait_for_task_completion',
+                    return_value={
+                        'status': alletramp_service.constants.TASK_DONE}) as \
+                mock_wait_for_task:
+            self.service._copy_cloned_volume_and_wait(
+                self.vol, src_vol_name, vol_name)
+
+            mock_copy_volume.assert_called_once_with(
+                src_vol_name, vol_name, None, optional={'priority': 1})
+            mock_wait_for_task.assert_called_once_with(task_id)
+
     def test_create_cloned_volume_cleans_up_created_dest_volume(self):
         self.vol.size = 5
         self.vol_other.size = 2

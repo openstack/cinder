@@ -1438,6 +1438,14 @@ class AlletraMPService(SystemWorkflow,
             return False
 
     def _can_do_online_clone(self, volume, src_vref, src_vol_name):
+        """Return True only for clones that can use online copy.
+
+        Online copy returns before the background array task is DONE, so keep
+        this limited to same-size, non-replicated clones. Backup sources can
+        use this fast return only when they are not CHAP-enabled; CHAP-enabled
+        backup sources stay on the wait path to match the inherited 3PAR
+        condition. This driver does not write the CHAP key.
+        """
         backup_process = str(src_vref['status']) == 'backing-up'
         vol_chap_enabled = self._is_chap_enabled_clone_source(
             src_vol_name, src_vref)
@@ -1473,20 +1481,11 @@ class AlletraMPService(SystemWorkflow,
             compression=compression,
             comment=comment_line)
 
-        LOG.debug(
+        LOG.info(
             'Online copy volume scheduled: create_cloned_volume: '
             'id=%(id)s, task_id=%(task_id)s.',
             {'id': volume['id'], 'task_id': task_id})
 
-        task_status = self._wait_for_task_completion(task_id)
-        if task_status['status'] != constants.TASK_DONE:
-            dbg = {'status': task_status, 'id': volume['id']}
-            msg = _('Copy volume task failed: create_cloned_volume: '
-                    'id=%(id)s, status=%(status)s.') % dbg
-            raise exception.VolumeBackendAPIException(data=msg)
-        else:
-            LOG.debug('Copy volume completed: create_cloned_volume: '
-                      'id=%s.', volume['id'])
         if qos or vvs_name or flash_cache is not None:
             self._add_volume_to_volume_set_or_cleanup(
                 volume, vol_name, cpg, vvs_name, qos, flash_cache,
@@ -3004,6 +3003,7 @@ class AlletraMPService(SystemWorkflow,
         optional = {'comment': json.dumps(extra)}
 
         # let the snapshot die in an hour
+        # The array retains it past expiry while its online copy is incomplete.
         optional['expirationHours'] = 1
 
         LOG.info("Creating temp snapshot %(snap)s from volume %(vol)s",
