@@ -1,0 +1,44 @@
+---
+fixes:
+  - |
+    Hitachi driver `bug #2170300 <https://bugs.launchpad.net/cinder/+bug/2170300>`_: Added options to help narrow
+    down long-running searches on ports that cause timeouts and
+    excessive delays during attachments and startup:
+
+    * ``hitachi_group_search_pattern`` option is added to allow for
+      a regex pattern for filtering out host groups. This option
+      defaults to an empty string (disabled). This may be used alongside
+      ``hitachi_use_group_search_optimization``, but take care to make
+      sure that it does not omit host groups that other Hitachi software
+      may create.
+    * ``hitachi_use_group_search_optimization`` option is added to
+      optimize host group searches for groups created by other Hitachi software.
+      This option defaults to ``False``.
+  - |
+    HPE/XP driver `bug #2170300 <https://bugs.launchpad.net/cinder/+bug/2170300>`_: Added options to help narrow
+    down long-running searches on ports that cause timeouts and
+    excessive delays during attachments and startup:
+
+    * ``hpexp_group_search_pattern`` option is added to allow for
+      a regex pattern for filtering out host groups. This option
+      defaults to an empty string (disabled). This may be used alongside
+      ``hpexp_use_group_search_optimization``, but take care to make
+      sure that it does not omit host groups that other related software
+      may create.
+    * ``hpexp_use_group_search_optimization`` option is added to
+      optimize host group searches for groups created by other related software.
+      This option defaults to ``False``.
+  - |
+    NEC/V driver `bug #2170300 <https://bugs.launchpad.net/cinder/+bug/2170300>`_: Added options to help narrow
+    down long-running searches on ports that cause timeouts and
+    excessive delays during attachments and startup:
+
+    * ``nec_v_group_search_pattern`` option is added to allow for
+      a regex pattern for filtering out host groups. This option
+      defaults to an empty string (disabled). This may be used alongside
+      ``nec_v_use_group_search_optimization``, but take care to make
+      sure that it does not omit host groups that other related software
+      may create.
+    * ``nec_v_use_group_search_optimization`` option is added to
+      optimize host group searches for groups created by other related software.
+      This option defaults to ``False``.

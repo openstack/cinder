@@ -17,6 +17,7 @@
 
 import copy
 import functools
+import re
 from unittest import mock
 
 import ddt
@@ -3487,3 +3488,21 @@ class HBSDRESTFCDriverTest(test.TestCase):
         self.assertEqual(hbsd_rest_api._MAX_REQUEST_WORKERS,
                          self.driver.common.request_thread_pool_executor.
                          _max_workers)
+
+    @mock.patch.object(requests.Session, "request")
+    def test_connector_searcher_query_lookup_all_groups_pattern(self, request):
+        self.driver.common.group_search_pattern = re.compile(r'^HBSD-match')
+        self.driver.common.client.get_host_grps = mock.Mock(return_value=[
+            {'hostGroupNumber': 1,
+             'hostGroupName': 'HBSD-match-one'},
+            {'hostGroupNumber': 2,
+             'hostGroupName': 'OTHER-two'},
+        ])
+
+        result = self.driver.common.connector_searcher_query(
+            CONFIG_MAP['port_id'], None)
+
+        self.assertEqual(
+            [(1, None)], result)
+        self.driver.common.client.get_host_grps.assert_called_once_with(
+            {'portId': CONFIG_MAP['port_id']})

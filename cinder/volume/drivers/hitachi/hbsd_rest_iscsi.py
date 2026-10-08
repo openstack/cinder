@@ -15,6 +15,9 @@
 #
 """REST interface iSCSI module for Hitachi HBSD Driver."""
 
+import hashlib
+import typing
+
 from oslo_log import log as logging
 
 from cinder.volume.drivers.hitachi import hbsd_rest as rest
@@ -68,10 +71,23 @@ class HBSDRESTISCSI(rest.HBSDREST):
                 return (gid, {'iscsiName': storage_iqn}), targets
             return None
 
-        def _lookup_all_groups(port: str) -> list[int]:
-            # Returns list of groups by int.
+        def _lookup_all_groups(port: str,
+                               searchSortPriorityNames: list[str] | None)\
+                -> list[tuple[int, typing.Any]]:
+            # Returns list of groups by tuple[int, typing.Any].
             params = {'portId': port}
             host_grp_list = self.client.get_host_grps(params)
+
+            if self.group_search_pattern:
+                host_grp_list = [
+                    data for data in host_grp_list
+                    if self.group_search_pattern.search(data['hostGroupName'])
+                ]
+
+            if searchSortPriorityNames:
+                host_grp_list.sort(key=utils.HostSearchPrioritySorter(
+                    searchSortPriorityNames).compare)
+
             return [(data['hostGroupNumber'],
                     {'iscsiName': data['iscsiName']}) for
                     data in host_grp_list]
@@ -81,7 +97,7 @@ class HBSDRESTISCSI(rest.HBSDREST):
         elif isinstance(group, str):
             return _lookup_group_by_name(port, group)
 
-        return _lookup_all_groups(port)
+        return _lookup_all_groups(port, group)
 
     def connect_storage(self):
         """Prepare for using the storage."""
@@ -183,6 +199,14 @@ class HBSDRESTISCSI(rest.HBSDREST):
                     body['hostModeOptions'].append(int(opt))
         self.client.modify_host_grp(port, gid, body)
 
+    def _to_spc_name(self, iqn):
+        """Convert IQN to SPC name."""
+
+        # The SPC naming scheme is to convert the IQN to a hash
+        # and truncate the first 4 characters....
+        hash = hashlib.md5(iqn.encode(), usedforsecurity=False).hexdigest()
+        return hash[4:]
+
     def find_targets_from_storage(self, targets, connector, target_ports):
 
         """Find mapped ports, memorize them and return unmapped port count."""
@@ -194,8 +218,12 @@ class HBSDRESTISCSI(rest.HBSDREST):
 
         def _worker(port, iqn, target_names):
             try:
+                priorityNames = None
+                if self.conf.hitachi_use_group_search_optimization:
+                    priorityNames = [self._to_spc_name(iqn)]
                 groupAndMeta = self.connector_searcher.find(port, [iqn],
-                                                            target_names)
+                                                            target_names,
+                                                            priorityNames)
                 if groupAndMeta is not None:
                     group, meta = groupAndMeta
                     return (port, group, meta)

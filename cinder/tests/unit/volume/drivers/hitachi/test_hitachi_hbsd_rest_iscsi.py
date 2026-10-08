@@ -15,6 +15,7 @@
 #
 """Unit tests for Hitachi HBSD Driver."""
 
+import re
 from unittest import mock
 
 import ddt
@@ -38,6 +39,7 @@ from cinder.volume.drivers.hitachi import hbsd_replication
 from cinder.volume.drivers.hitachi import hbsd_rest
 from cinder.volume.drivers.hitachi import hbsd_rest_api
 from cinder.volume.drivers.hitachi import hbsd_rest_fc
+from cinder.volume.drivers.hitachi import hbsd_rest_iscsi
 from cinder.volume import volume_types
 from cinder.volume import volume_utils
 
@@ -646,6 +648,16 @@ class HBSDRESTISCSIDriverTest(test.TestCase):
         super(HBSDRESTISCSIDriverTest, self).tearDown()
 
     # API test cases
+    @mock.patch.object(hbsd_rest_iscsi.hashlib, 'md5')
+    def test_to_spc_name(self, md5):
+        md5.return_value.hexdigest.return_value = '0123456789abcdef'
+
+        result = self.driver.common._to_spc_name(CONFIG_MAP['host_iscsi_name'])
+
+        self.assertEqual('456789abcdef', result)
+        md5.assert_called_once_with(CONFIG_MAP['host_iscsi_name'].encode(),
+                                    usedforsecurity=False)
+
     @mock.patch.object(requests.Session, "request")
     @mock.patch.object(
         volume_utils, 'brick_get_connector_properties',
@@ -1582,3 +1594,23 @@ class HBSDRESTISCSIDriverTest(test.TestCase):
                   hbsd_replication.REST_MIRROR_API_OPTS +
                   hbsd_replication.REST_MIRROR_SSL_OPTS)
         self.assertEqual(actual, ret)
+
+    @mock.patch.object(requests.Session, "request")
+    def test_connector_searcher_query_lookup_all_groups_pattern(self, request):
+        self.driver.common.group_search_pattern = re.compile(r'^HBSD-match')
+        self.driver.common.client.get_host_grps = mock.Mock(return_value=[
+            {'hostGroupNumber': 1,
+             'hostGroupName': 'HBSD-match-one',
+             'iscsiName': 'iqn.hbsd-match-one'},
+            {'hostGroupNumber': 2,
+             'hostGroupName': 'OTHER-two',
+             'iscsiName': 'iqn.other-two'},
+        ])
+
+        result = self.driver.common.connector_searcher_query(
+            CONFIG_MAP['port_id'], None)
+
+        self.assertEqual(
+            [(1, {'iscsiName': 'iqn.hbsd-match-one'})], result)
+        self.driver.common.client.get_host_grps.assert_called_once_with(
+            {'portId': CONFIG_MAP['port_id']})
