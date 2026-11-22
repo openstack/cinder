@@ -208,7 +208,14 @@ def check_ssh_injection(cmd_list: list[str]) -> None:
                 result = arg.find(c, start)
                 if result == -1:
                     break
-                if result == 0 or not arg[result - 1] == '\\':
+                # A backslash only escapes the next character if it is not
+                # itself escaped, so c is escaped only when it is preceded
+                # by an odd number of consecutive backslashes.
+                backslashes = 0
+                while (result - backslashes > 0 and
+                       arg[result - backslashes - 1] == '\\'):
+                    backslashes += 1
+                if backslashes % 2 == 0:
                     raise exception.SSHInjectionThreat(command=cmd_list)
                 start = result + 1
 
