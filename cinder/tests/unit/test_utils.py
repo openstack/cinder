@@ -255,6 +255,44 @@ class GenericUtilsTestCase(test.TestCase):
                           utils.check_ssh_injection,
                           real_world_bypass)
 
+    @ddt.data(*[('\\' * n) + c + 'payload'
+                for c in ('`', '$', '|', ';', '&', '>', '<')
+                for n in (2, 4)])
+    def test_check_ssh_injection_even_backslashes_bypass(self, arg):
+        """An even run of backslashes does not escape the next character.
+
+        In a shell, '\\\\' is an escaped backslash, so the metacharacter
+        that follows it is live and must be rejected.
+        """
+        cmd_list = ['svctask', 'mkhost', '-force', '-hbawwpn', arg,
+                    '-name', '"host01"']
+        self.assertRaises(exception.SSHInjectionThreat,
+                          utils.check_ssh_injection,
+                          cmd_list)
+
+    @ddt.data(*[('\\' * n) + c + 'payload'
+                for c in ('`', '$', '|', ';', '&', '>', '<')
+                for n in (1, 3)])
+    def test_check_ssh_injection_odd_backslashes_allowed(self, arg):
+        """An odd run of backslashes escapes the next character."""
+        cmd_list = ['svctask', 'mkhost', '-force', '-hbawwpn', arg,
+                    '-name', '"host01"']
+        self.assertIsNone(utils.check_ssh_injection(cmd_list))
+
+    @ddt.data('\\;\\;payload',
+              '\\\\\\;\\\\\\;payload')
+    def test_check_ssh_injection_every_occurrence_escaped_allowed(self, arg):
+        self.assertIsNone(utils.check_ssh_injection(['cmd', arg]))
+
+    @ddt.data('\\;\\\\;payload',
+              '\\\\;\\;payload',
+              '\\\\\\;\\\\;payload')
+    def test_check_ssh_injection_mixed_escaping_bypass(self, arg):
+        """One live occurrence is enough to reject the argument."""
+        self.assertRaises(exception.SSHInjectionThreat,
+                          utils.check_ssh_injection,
+                          ['cmd', arg])
+
     @mock.patch('os.stat')
     def test_get_file_mode(self, mock_stat):
         class stat_result(object):
