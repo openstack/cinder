@@ -37,7 +37,6 @@ from cinder.i18n import _
 from cinder import objects
 from cinder.tests.unit import fake_constants as fake
 from cinder.tests.unit import test
-from cinder import utils as cinder_utils
 import cinder.volume.drivers.rbd as rbd_driver
 
 # This is used to collect raised exceptions so that tests may check what was
@@ -66,6 +65,17 @@ class MockObjectNotFoundException(MockException):
     """Used as mock for rados.MockObjectNotFoundException."""
 
 
+def _tpool_wrap_passthrough(obj, autowrap=()):
+    """Stand-in for utils.tpool_wrap() that returns the object unchanged.
+
+    rados and rbd are mocked here, so routing them through eventlet's
+    native thread pool adds no coverage, and doing so has been seen to
+    wedge a test worker until the job times out.  This is what the real
+    tpool_wrap() already does in threading mode.
+    """
+    return obj
+
+
 def common_mocks(f):
     """Decorator to set mocks common to all tests.
 
@@ -73,6 +83,9 @@ def common_mocks(f):
     mocks that can't/don't get unset.
     """
     def _common_inner_inner1(inst, *args, **kwargs):
+        # Keep the rados/rbd mocks out of eventlet's native thread pool.
+        @mock.patch('cinder.utils.tpool_wrap',
+                    side_effect=_tpool_wrap_passthrough)
         # NOTE(dosaboy): mock Popen to, by default, raise Exception in order to
         #                ensure that any test ending up in a subprocess fails
         #                if not properly mocked.
@@ -85,7 +98,7 @@ def common_mocks(f):
         @mock.patch('cinder.backup.drivers.ceph.rbd')
         @mock.patch('cinder.backup.drivers.ceph.rados')
         def _common_inner_inner2(mock_rados, mock_rbd, mock_time, mock_sleep,
-                                 mock_popen):
+                                 mock_popen, mock_tpool_wrap):
             mock_time.side_effect = inst.time_inc
             mock_popen.side_effect = Exception
 
@@ -460,7 +473,8 @@ class BackupCephTestCase(test.TestCase):
         self.assertEqual(src_data, bytes(dest_data))
 
     @common_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     def test_backup_volume_from_file(self, wrapped_tpool_wrap):
         checksum = hashlib.sha256()
 
@@ -963,7 +977,8 @@ class BackupCephTestCase(test.TestCase):
                                               self.volume.name, volume_size)
 
     @common_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     def test_restore(self, wrapped_tpool_wrap):
         backup_name = self.service._get_backup_base_name(self.volume_id,
                                                          self.alt_backup)
@@ -1109,7 +1124,8 @@ class BackupCephTestCase(test.TestCase):
                 self.assertEqual(mock_proxy.call_count, 2)
 
     @common_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     def test_discard_bytes(self, wrapped_tpool_wrap):
         # Lower the chunksize to a memory manageable number
         self.service.chunk_size = 1024
@@ -1183,7 +1199,8 @@ class BackupCephTestCase(test.TestCase):
                                                     self.chunk_size * 4)])
 
     @common_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     def test_delete_backup_snapshot(self, wrapped_tpool_wrap):
         snap_name = 'backup.%s.snap.3824923.1412' % fake.UUID1
         base_name = self.service._get_backup_base_name(self.volume_id)
@@ -1229,7 +1246,8 @@ class BackupCephTestCase(test.TestCase):
         self.assertTrue(self.mock_rbd.RBD.return_value.remove.called)
 
     @common_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     @mock.patch('cinder.backup.drivers.ceph.VolumeMetadataBackup', spec=True)
     def test_try_delete_base_image(self, mock_meta_backup, wrapped_tpool_wrap):
         backup_name = self.service._get_backup_base_name(self.volume_id,
@@ -1602,7 +1620,8 @@ class BackupCephTestCase(test.TestCase):
               ([{'name': 'test'}, {'name': 'fake'}], True))
     @ddt.unpack
     @common_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     def test__snap_exists(self, snapshots, snap_exist, wrapped_tpool_wrap):
         client = mock.Mock()
 
@@ -1626,9 +1645,12 @@ def common_meta_backup_mocks(f):
     mocks that can't/don't get unset.
     """
     def _common_inner_inner1(inst, *args, **kwargs):
+        # Keep the rados/rbd mocks out of eventlet's native thread pool.
+        @mock.patch('cinder.utils.tpool_wrap',
+                    side_effect=_tpool_wrap_passthrough)
         @mock.patch('cinder.backup.drivers.ceph.rbd')
         @mock.patch('cinder.backup.drivers.ceph.rados')
-        def _common_inner_inner2(mock_rados, mock_rbd):
+        def _common_inner_inner2(mock_rados, mock_rbd, mock_tpool_wrap):
             inst.mock_rados = mock_rados
             inst.mock_rbd = mock_rbd
             inst.mock_rados.Error = Exception
@@ -1653,7 +1675,8 @@ class VolumeMetadataBackupTestCase(test.TestCase):
         self.assertEqual('backup.%s.meta' % (self.backup_id), self.mb.name)
 
     @common_meta_backup_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     def test_exists(self, wrapped_tpool_wrap):
         # True
         self.assertTrue(self.mb.exists)
@@ -1669,7 +1692,8 @@ class VolumeMetadataBackupTestCase(test.TestCase):
         self.assertEqual([MockObjectNotFoundException], RAISED_EXCEPTIONS)
 
     @common_meta_backup_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     def test_set(self, wrapped_tpool_wrap):
         obj_data = []
         called = []
@@ -1718,7 +1742,8 @@ class VolumeMetadataBackupTestCase(test.TestCase):
         self.assertEqual('meta', self.mb.get())
 
     @common_meta_backup_mocks
-    @mock.patch('cinder.utils.tpool_wrap', wraps=cinder_utils.tpool_wrap)
+    @mock.patch('cinder.utils.tpool_wrap',
+                side_effect=_tpool_wrap_passthrough)
     def test_remove_if_exists(self, wrapped_tpool_wrap):
         # case 1: remove() succeeds
         self.mb.remove_if_exists()
