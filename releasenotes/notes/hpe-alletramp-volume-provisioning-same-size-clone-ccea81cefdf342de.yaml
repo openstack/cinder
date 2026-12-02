@@ -1,0 +1,18 @@
+---
+fixes:
+  - |
+    HPE Alletra MP driver: Bug `2169005
+    <https://bugs.launchpad.net/cinder/+bug/2169005>`_:
+    Same-size Alletra MP volume clones no longer wait for the online
+    copy task to complete before Cinder finishes provisioning. Once the
+    backend accepts the online copy request, Cinder reports the cloned
+    volume as available while the backend continues the copy task in the
+    background. Only same-size clones of non-replicated types that are not
+    CHAP-enabled backup sources return after the array accepts the online
+    copy; larger, replicated and CHAP-enabled backup-source clones still
+    wait for the copy task to complete.
+
+    If the background array task later fails or is cancelled after the
+    driver has returned, that failure is not reported back to Cinder.
+    This behavior is consistent with the existing HPE 3PAR Cinder
+    driver online clone path.
