@@ -1256,6 +1256,26 @@ class Config(object):
             super().__getattribute__(DICT)[name] = opt.default
 
 
+class HostSearchPrioritySorter:
+
+    def __init__(self, searchSortPriorityNames: list[str]):
+        self.searchSortPriorityNames = searchSortPriorityNames
+
+    def compare(self, data: dict) -> int:
+
+        # Check for priority names.
+        for priorityName in self.searchSortPriorityNames:
+            if priorityName in data['hostGroupName']:
+                return -1
+
+        # Special case looking for "spc-" host group name.
+        if "spc-" in data['hostGroupName']:
+            return 0
+
+        # All other names.
+        return 1
+
+
 class HostConnectorSearcher(object):
     '''Searcher for host connections.'''
 
@@ -1274,13 +1294,17 @@ class HostConnectorSearcher(object):
         #             If the host group is not found, this should return None.
         #             and an empty list.
         #        other: do a lookup for all groups on the port
+        #            This may be a list of strings to indicate a search order
+        #            for the groups to be returned.
         #            return list of tuples of groups/metadata groups found
         #                   (tuple[int, Any])
 
         self._queryFunc = queryFunc
 
     def find(self, port: str, targetOrWwns: list[str],
-             groupNameHints: list[str]) -> tuple[int, typing.Any] | None:
+             groupNameHints: list[str],
+             searchSortPriorityNames: list[str] | None = None)\
+            -> tuple[int, typing.Any] | None:
         '''Find the group for the given target or WWN.'''
 
         # This method finds the group for the given target or
@@ -1310,9 +1334,12 @@ class HostConnectorSearcher(object):
 
         # If we still don't have a group, we'll use our queryFunc
         # to find it (if possible).
+        search_count = 0
         if groupAndMeta is None:
             # Query the group list.
-            searchGroupsAndMeta = self._queryGroupsOnPort(port)
+            searchGroupsAndMeta = self._queryGroupsOnPort(
+                port,
+                searchSortPriorityNames)
 
             # For each group, query the WWN(s) until we find what we're
             # looking for. Cache all WWNs/groups found.
@@ -1320,6 +1347,7 @@ class HostConnectorSearcher(object):
                 groupTemp, metaTemp = searchGroupAndMeta
 
                 targets = self._queryGroup(port, groupTemp)
+                search_count += 1
 
                 for target in targets:
                     if target in targetOrWwns:
@@ -1332,6 +1360,11 @@ class HostConnectorSearcher(object):
                 if groupAndMeta is not None:
                     break
 
+        LOG.debug('Found group (and meta) %(group)s for target/WWN(s) '
+                  '%(target)s on port %(port)s. Additional search count: '
+                  '%(search_count)d.',
+                  {'group': groupAndMeta, 'target': targetOrWwns,
+                   'port': port, 'search_count': search_count})
         return groupAndMeta
 
     def _queryGroupByName(self, port: str,
@@ -1342,8 +1375,10 @@ class HostConnectorSearcher(object):
     def _queryGroup(self, port: str, group: int) -> list[str]:
         return self._queryFunc(port, group)
 
-    def _queryGroupsOnPort(self, port: str) -> list[tuple[int, typing.Any]]:
-        return self._queryFunc(port, None)
+    def _queryGroupsOnPort(self, port: str,
+                           searchSortPriorityNames: list[str] | None)\
+            -> list[tuple[int, typing.Any]]:
+        return self._queryFunc(port, searchSortPriorityNames)
 
     def on_reset(self):
         '''Reset any caching.'''
@@ -1493,7 +1528,8 @@ class CachingHostConnectorSearcher(HostConnectorSearcher):
     @coordination.synchronized(
         'target-search-{self._storage_id}-{port}')
     def _locked_search(self, port: str, targetOrWwns: list[str],
-                       groupNameHints: list[str])\
+                       groupNameHints: list[str],
+                       searchSortPriorityNames: list[str] | None)\
             -> tuple[int, typing.Any] | None:
         '''Perform the search with a lock.'''
 
@@ -1540,9 +1576,12 @@ class CachingHostConnectorSearcher(HostConnectorSearcher):
 
             # If we still don't have a group, we'll use our queryFunc
             # to find it (if possible).
+            search_count = 0
             if groupAndMeta is None:
                 # Query the group list.
-                searchGroupsAndMeta = self._queryGroupsOnPort(port)
+                searchGroupsAndMeta = self._queryGroupsOnPort(
+                    port,
+                    searchSortPriorityNames)
 
                 # For each group, query the WWN(s) until we find what
                 # we're looking for. Cache all WWNs/groups found.
@@ -1556,6 +1595,7 @@ class CachingHostConnectorSearcher(HostConnectorSearcher):
                         continue
 
                     targets = self._queryGroup(port, searchGroup)
+                    search_count += 1
                     groupAndMeta = self._find_and_cache(port,
                                                         searchGroupAndMeta,
                                                         targetOrWwns, targets,
@@ -1565,15 +1605,19 @@ class CachingHostConnectorSearcher(HostConnectorSearcher):
                     if groupAndMeta is not None:
                         LOG.debug('Group/meta %(group)s found for port '
                                   '%(port)s and target/WWN '
-                                  '%(targets)s.',
+                                  '%(targets)s. Additional search count: '
+                                  '%(search_count)d.',
                                   {'group': groupAndMeta, 'port': port,
-                                   'targets': targetOrWwns})
+                                   'targets': targetOrWwns,
+                                   'search_count': search_count})
                         break
 
         return groupAndMeta
 
     def find(self, port: str, targetOrWwns: list[str],
-             groupNameHints: list[str]) -> tuple[int, typing.Any] | None:
+             groupNameHints: list[str],
+             searchSortPriorityNames: list[str] | None = None)\
+            -> tuple[int, typing.Any] | None:
         '''Find the group for the given target or WWN.'''
 
         # This method finds the group for the given target or
@@ -1588,7 +1632,8 @@ class CachingHostConnectorSearcher(HostConnectorSearcher):
                 break
         if groupAndMeta is None:
             groupAndMeta = self._locked_search(port, targetOrWwns,
-                                               groupNameHints)
+                                               groupNameHints,
+                                               searchSortPriorityNames)
         return groupAndMeta
 
     def _find_and_cache(self, port: str, groupAndMeta: tuple[int, typing.Any],

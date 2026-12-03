@@ -151,6 +151,23 @@ COMMON_VOLUME_OPTS = [
         'hitachi_report_discard_support',
         default=False,
         help='Set True to announce auto unmap/discard support.'),
+    cfg.StrOpt(
+        'hitachi_group_search_pattern',
+        default="",
+        help='The regex pattern to use when searching for host groups or '
+             'iSCSI targets. Groups that do not match this '
+             'pattern will be ignored. If left empty, all groups will be '
+             'considered. For example, "^HBSD-.*" matches all groups '
+             'starting with "HBSD-", while "^spc-.*" matches all groups '
+             'starting with "spc-". This may be used alongside '
+             'hitachi_use_group_search_optimization, but take care to '
+             'make sure that it does not omit host groups that other '
+             'Hitachi software may create.'),
+    cfg.BoolOpt(
+        'hitachi_use_group_search_optimization',
+        default=False,
+        help='Set True to enable group search optimization when '
+             'host group searches are required.'),
 ]
 
 COMMON_PORT_OPTS = [

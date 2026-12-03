@@ -15,6 +15,8 @@
 #
 """REST interface fibre channel module for Hitachi HBSD Driver."""
 
+import typing
+
 from oslo_config import cfg
 from oslo_log import log as logging
 from oslo_utils import excutils
@@ -79,10 +81,23 @@ class HBSDRESTFC(rest.HBSDREST):
 
             return None
 
-        def _lookup_all_groups(port: str) -> list[int]:
-            # Returns list of groups by int.
+        def _lookup_all_groups(port: str,
+                               searchSortPriorityNames: list[str] | None)\
+                -> list[tuple[int, typing.Any]]:
+            # Returns list of groups by tuple[int, typing.Any].
             params = {'portId': port}
             host_grp_list = self.client.get_host_grps(params)
+
+            if self.group_search_pattern:
+                host_grp_list = [
+                    data for data in host_grp_list
+                    if self.group_search_pattern.search(data['hostGroupName'])
+                ]
+
+            if searchSortPriorityNames:
+                host_grp_list.sort(key=utils.HostSearchPrioritySorter(
+                    searchSortPriorityNames).compare)
+
             return [(data['hostGroupNumber'], None) for data in host_grp_list]
 
         if isinstance(group, int):
@@ -90,7 +105,7 @@ class HBSDRESTFC(rest.HBSDREST):
         elif isinstance(group, str):
             return _lookup_group_by_name(port, group)
 
-        return _lookup_all_groups(port)
+        return _lookup_all_groups(port, group)
 
     def connect_storage(self):
         """Prepare for using the storage."""
@@ -244,8 +259,12 @@ class HBSDRESTFC(rest.HBSDREST):
 
         def _worker(port, wwpns, target_names):
             try:
+                priorityNames = None
+                if self.conf.hitachi_use_group_search_optimization:
+                    priorityNames = wwpns
                 groupAndMeta = self.connector_searcher.find(port, wwpns,
-                                                            target_names)
+                                                            target_names,
+                                                            priorityNames)
                 if groupAndMeta is not None:
                     group, meta = groupAndMeta
                     return (port, group, meta)

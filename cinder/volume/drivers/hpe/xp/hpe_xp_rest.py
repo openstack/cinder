@@ -102,6 +102,18 @@ COMMON_VOLUME_OPTS = [
         'hpexp_report_discard_support',
         default=False,
         help='Set True to announce auto unmap/discard support.'),
+    cfg.StrOpt(
+        'hpexp_group_search_pattern',
+        default="",
+        help='The regex pattern to use when searching for host groups, iSCSI '
+             'targets, or NVMe subsystems. Groups that do not match this '
+             'pattern will be ignored. If left empty, all groups will be '
+             'considered.'),
+    cfg.BoolOpt(
+        'hpexp_use_group_search_optimization',
+        default=False,
+        help='Set True to enable group search optimization when'
+             'HBA searches are required.'),
 ]
 
 REST_VOLUME_OPTS = [
@@ -273,6 +285,10 @@ class HPEXPRESTFC(hbsd_rest_fc.HBSDRESTFC):
         self.conf.hitachi_drs_default_csv = self.conf.hpexp_drs_default_csv
         self.conf.hitachi_report_discard_support = (
             self.conf.hpexp_report_discard_support)
+        self.conf.hitachi_group_search_pattern = (
+            self.conf.hpexp_group_search_pattern)
+        self.conf.hitachi_use_group_search_optimization = (
+            self.conf.hpexp_use_group_search_optimization)
 
         # REST_VOLUME_OPTS
         self.conf.hitachi_rest_disable_io_wait = (
@@ -360,6 +376,10 @@ class HPEXPRESTISCSI(hbsd_rest_iscsi.HBSDRESTISCSI):
         self.conf.hitachi_drs_default_csv = self.conf.hpexp_drs_default_csv
         self.conf.hitachi_report_discard_support = (
             self.conf.hpexp_report_discard_support)
+        self.conf.hitachi_group_search_pattern = (
+            self.conf.hpexp_group_search_pattern)
+        self.conf.hitachi_use_group_search_optimization = (
+            self.conf.hpexp_use_group_search_optimization)
 
         # REST_VOLUME_OPTS
         self.conf.hitachi_rest_disable_io_wait = (

@@ -50,6 +50,43 @@ SEARCHER_ALL_VALID_WWNS = SEARCHER_GROUP3_WWNS + SEARCHER_GROUP7_WWNS
 SEARCHER_ALL_VALID_NAMES = [SEARCHER_MYGROUP_NAME]
 
 
+class HostSearchPrioritySorterTest(test.TestCase):
+    """Unit tests for HBSD host search priority sorting."""
+
+    def test_compare_returns_expected_priority_buckets(self):
+        sorter = hbsd_utils.HostSearchPrioritySorter(['app', 'db'])
+
+        self.assertEqual(
+            -1, sorter.compare({'hostGroupName': 'host-app-primary'}))
+        self.assertEqual(
+            0, sorter.compare({'hostGroupName': 'spc-backup-group'}))
+        self.assertEqual(
+            1, sorter.compare({'hostGroupName': 'standard-host-group'}))
+
+    def test_compare_sorts_priority_then_spc_then_other_names(self):
+        sorter = hbsd_utils.HostSearchPrioritySorter(['prod', 'analytics'])
+        host_group_list = [
+            {'hostGroupName': 'generic-host-group'},
+            {'hostGroupName': 'spc-replication-group'},
+            {'hostGroupName': 'tenant-prod-primary'},
+            {'hostGroupName': 'analytics-group'},
+            {'hostGroupName': 'miscellaneous-group'},
+        ]
+
+        host_group_list.sort(key=sorter.compare)
+
+        self.assertEqual(
+            [
+                'tenant-prod-primary',
+                'analytics-group',
+                'spc-replication-group',
+                'generic-host-group',
+                'miscellaneous-group',
+            ],
+            [item['hostGroupName'] for item in host_group_list],
+        )
+
+
 @ddt.ddt
 class HBSDGroupSearcherTest(test.TestCase):
     """Unit test class for HBSD utils group searcher."""
@@ -99,6 +136,51 @@ class HBSDGroupSearcherTest(test.TestCase):
 
             self.all_group_lookup += 1
             return _lookup_all_groups(port)
+
+    class PriorityQueryObject():
+
+        def __init__(self):
+            self.group_target_lookup = 0
+            self.group_name_lookup = 0
+            self.all_group_lookup = 0
+            self.last_search_sort_priority_names = None
+
+        def query(self, port: str, group: int | str | list[str] | None):
+
+            def _lookup_group_targets(port: str, group_num: int):
+                targets = list()
+                if group_num == SEARCHER_GROUP7:
+                    targets = SEARCHER_GROUP7_WWNS
+                elif group_num == SEARCHER_GROUP3:
+                    targets = SEARCHER_GROUP3_WWNS
+                return targets
+
+            def _lookup_group_by_name(port: str, group_name: str):
+                if group_name == SEARCHER_MYGROUP_NAME:
+                    return ((SEARCHER_MYGROUP_NUM, SEARCHER_META_DATA),
+                            SEARCHER_MYGROUP_WWNS)
+                return None
+
+            def _lookup_all_groups(port: str,
+                                   search_sort_priority_names: list[str]
+                                   | None):
+                self.last_search_sort_priority_names = (
+                    search_sort_priority_names)
+                if search_sort_priority_names == ['priority-group7']:
+                    return [(SEARCHER_GROUP7, SEARCHER_META_DATA),
+                            (SEARCHER_GROUP3, SEARCHER_META_DATA),
+                            (0, SEARCHER_META_DATA)]
+                return SEARCHER_ALL_GROUPS_AND_META
+
+            if isinstance(group, int):
+                self.group_target_lookup += 1
+                return _lookup_group_targets(port, group)
+            if isinstance(group, str):
+                self.group_name_lookup += 1
+                return _lookup_group_by_name(port, group)
+
+            self.all_group_lookup += 1
+            return _lookup_all_groups(port, group)
 
     @ddt.data(hbsd_utils.HostConnectorSearcher(QueryObject().query),
               hbsd_utils.CachingHostConnectorSearcher(
@@ -269,6 +351,26 @@ class HBSDGroupSearcherTest(test.TestCase):
             self.assertEqual(0, len(searcher._connector_cache._group_cache))
             self.assertEqual(0,
                              len(searcher._connector_cache._group_name_cache))
+
+    @ddt.data(hbsd_utils.HostConnectorSearcher(PriorityQueryObject().query),
+              hbsd_utils.CachingHostConnectorSearcher(
+                  SEARCHER_STORAGEID,
+                  PriorityQueryObject().query))
+    def test_group_searcher_passes_search_sort_priority_names(self, searcher):
+        query_object = searcher._queryFunc.__self__
+
+        group_and_meta = searcher.find(
+            SEARCHER_TEST_PORT,
+            [SEARCHER_GROUP7_WWNS[0]],
+            [],
+            ['priority-group7'])
+
+        self.assertEqual((SEARCHER_GROUP7, SEARCHER_META_DATA),
+                         group_and_meta)
+        self.assertEqual(['priority-group7'],
+                         query_object.last_search_sort_priority_names)
+        self.assertEqual(1, query_object.all_group_lookup)
+        self.assertEqual(1, query_object.group_target_lookup)
 
     @ddt.data(hbsd_utils.ConnectorSearcherCache())
     def test_cache_generate_target_key(self, cache):

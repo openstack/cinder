@@ -104,6 +104,18 @@ COMMON_VOLUME_OPTS = [
         'nec_v_report_discard_support',
         default=False,
         help='Set True to announce auto unmap/discard support.'),
+    cfg.StrOpt(
+        'nec_v_group_search_pattern',
+        default="",
+        help='The regex pattern to use when searching for host groups, iSCSI '
+             'targets, or NVMe subsystems. Groups that do not match this '
+             'pattern will be ignored. If left empty, all groups will be '
+             'considered.'),
+    cfg.BoolOpt(
+        'nec_v_use_group_search_optimization',
+        default=False,
+        help='Set True to enable group search optimization when'
+             'HBA searches are required.'),
 ]
 
 REST_VOLUME_OPTS = [
@@ -258,6 +270,9 @@ def update_conf(conf):
     conf.hitachi_use_drs_volumes = conf.nec_v_use_drs_volumes
     conf.hitachi_drs_default_csv = conf.nec_v_drs_default_csv
     conf.hitachi_report_discard_support = conf.nec_v_report_discard_support
+    conf.hitachi_group_search_pattern = conf.nec_v_group_search_pattern
+    conf.hitachi_use_group_search_optimization = (
+        conf.nec_v_use_group_search_optimization)
 
     # REST_VOLUME_OPTS
     conf.hitachi_rest_disable_io_wait = (

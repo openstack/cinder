@@ -359,6 +359,8 @@ class HPEXPRESTISCSIDriverTest(test.TestCase):
         self.configuration.hpexp_use_drs_volumes = False
         self.configuration.hpexp_drs_default_csv = 'deduplication_compression'
         self.configuration.hpexp_report_discard_support = False
+        self.configuration.hpexp_group_search_pattern = ''
+        self.configuration.hpexp_use_group_search_optimization = False
 
         self.configuration.san_login = CONFIG_MAP['user_id']
         self.configuration.san_password = CONFIG_MAP['user_pass']

@@ -353,6 +353,13 @@ class HBSDREST(common.HBSDCommon):
             self.connector_searcher = utils.HostConnectorSearcher(
                 self.connector_searcher_query)
 
+        self.group_search_pattern = None
+        if self.conf.safe_get(self.driver_info['param_prefix'] +
+                              '_group_search_pattern'):
+            self.group_search_pattern = re.compile(
+                self.conf.safe_get(self.driver_info['param_prefix'] +
+                                   '_group_search_pattern'))
+
     def __del__(self):
         """Shut down the driver."""
         self.request_thread_pool_executor.shutdown(wait=False,
