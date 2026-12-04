@@ -3484,7 +3484,7 @@ class StorwizeSVCISCSIFakeDriver(storwize_svc_iscsi.StorwizeSVCISCSIDriver):
     def set_fake_storage(self, fake):
         self.fake_storage = fake
 
-    def _run_ssh(self, cmd, check_exit_code=True, attempts=1):
+    def _run_ssh(self, cmd, check_exit_code=True):
         utils.check_ssh_injection(cmd)
         ret = self.fake_storage.execute_command(cmd, check_exit_code)
 
@@ -3498,7 +3498,7 @@ class StorwizeSVCFcFakeDriver(storwize_svc_fc.StorwizeSVCFCDriver):
     def set_fake_storage(self, fake):
         self.fake_storage = fake
 
-    def _run_ssh(self, cmd, check_exit_code=True, attempts=1):
+    def _run_ssh(self, cmd, check_exit_code=True):
         utils.check_ssh_injection(cmd)
         ret = self.fake_storage.execute_command(cmd, check_exit_code)
 
@@ -5452,8 +5452,6 @@ class StorwizeSVCCommonDriverTestCase(test.TestCase):
         self.driver.do_setup(None)
         self.driver.check_for_setup_error()
         self.driver._helpers.check_fcmapping_interval = 0
-        self.mock_object(storwize_svc_iscsi.StorwizeSVCISCSIDriver,
-                         'DEFAULT_GR_SLEEP', 0)
         self._create_test_volume_types()
         _callhome_loop_cleanup(self.driver)
 
@@ -5819,6 +5817,75 @@ class StorwizeSVCCommonDriverTestCase(test.TestCase):
             None)
         self.assertRaises(exception.InvalidInput,
                           self._driver._validate_pools_exist)
+
+    @mock.patch('cinder.volume.drivers.ibm.storwize_svc.'
+                'storwize_svc_common.time.sleep')
+    @mock.patch.object(ssh_utils, 'SSHPool')
+    @mock.patch.object(processutils, 'ssh_execute')
+    def test_ssh_execute_runs_once_without_sleep_on_failure(
+            self, mock_exec, mock_pool, mock_sleep):
+        """A failed command runs once and raises with no sleep."""
+        mock_exec.side_effect = processutils.ProcessExecutionError(
+            exit_code=1, stdout='', stderr='CMMVC6035E The action failed '
+            'as the object already exists.\n',
+            cmd='svctask mkhost')
+        self.assertRaises(processutils.ProcessExecutionError,
+                          self._driver._ssh_execute,
+                          mock_pool.return_value,
+                          'svctask mkhost -name test-host')
+        mock_exec.assert_called_once()
+        mock_sleep.assert_not_called()
+
+    @ddt.data('CMMVC6035E The action failed.\n', None)
+    @mock.patch.object(ssh_utils, 'SSHPool')
+    @mock.patch.object(processutils, 'ssh_execute')
+    def test_ssh_execute_reraises_original_when_stderr_needs_no_decoding(
+            self, stderr, mock_exec, mock_pool):
+        """ASCII or missing stderr: the original exception is re-raised."""
+        err = processutils.ProcessExecutionError(
+            exit_code=1, stdout='', stderr=stderr, cmd='svctask mkhost')
+        mock_exec.side_effect = err
+        ex = self.assertRaises(processutils.ProcessExecutionError,
+                               self._driver._ssh_execute,
+                               mock_pool.return_value, 'svctask mkhost')
+        self.assertIs(err, ex)
+
+    @ddt.data(
+        ('CMMVC6035E \xe6\x93\x8d\xe4\xbd\x9c\n', 'CMMVC6035E'),
+        ('\xa0\u3000', ''))
+    @ddt.unpack
+    @mock.patch.object(ssh_utils, 'SSHPool')
+    @mock.patch.object(processutils, 'ssh_execute')
+    def test_ssh_execute_non_ascii_stderr_is_reduced_to_error_code(
+            self, stderr, expected, mock_exec, mock_pool):
+        """Non-ASCII stderr is reduced to its first token, or to ''.
+
+        An empty result after decoding must not raise IndexError.
+        """
+        mock_exec.side_effect = processutils.ProcessExecutionError(
+            exit_code=1, stdout='out', stderr=stderr, cmd='svctask mkhost')
+        ex = self.assertRaises(processutils.ProcessExecutionError,
+                               self._driver._ssh_execute,
+                               mock_pool.return_value, 'svctask mkhost')
+        self.assertEqual(expected, ex.stderr)
+        self.assertEqual(1, ex.exit_code)
+        self.assertEqual('out', ex.stdout)
+        self.assertEqual('svctask mkhost', ex.cmd)
+
+    @mock.patch.object(ssh_utils, 'SSHPool')
+    @mock.patch.object(processutils, 'ssh_execute')
+    def test_ssh_execute_converts_non_process_error(
+            self, mock_exec, mock_pool):
+        """Network-level errors become ProcessExecutionError(-1)."""
+        mock_exec.side_effect = paramiko.SSHException('connection lost')
+        ex = self.assertRaises(processutils.ProcessExecutionError,
+                               self._driver._ssh_execute,
+                               mock_pool.return_value, 'svcinfo lssystem')
+        self.assertEqual(-1, ex.exit_code)
+        self.assertEqual('', ex.stdout)
+        self.assertEqual('Error running SSH command', ex.stderr)
+        self.assertEqual('svcinfo lssystem', ex.cmd)
+        mock_exec.assert_called_once()
 
     @ddt.data({'node1': 'online', 'node2': 'online', 'node3': 'online',
                'node4': 'online', 'state': 'enabled', 'reason': None},
@@ -12174,6 +12241,39 @@ class StorwizeSSHTestCase(test.TestCase):
                                   'fakevol', '1', 'gb', 'fakepool', opt, [])
 
 
+class StorwizeSVCReplicationManagerSSHTestCase(test.TestCase):
+    """Tests for the replication manager's own _run_ssh."""
+
+    def setUp(self):
+        super(StorwizeSVCReplicationManagerSSHTestCase, self).setUp()
+        self.manager = storwize_rep.StorwizeSVCReplicationManager(
+            mock.MagicMock(), {}, mock.MagicMock())
+        self.manager.sshpool = mock.MagicMock()
+
+    @mock.patch.object(processutils, 'ssh_execute')
+    def test_run_ssh_reraises_process_error_unchanged(self, mock_exec):
+        err = processutils.ProcessExecutionError(
+            exit_code=1, stdout='', stderr='CMMVC6035E', cmd='svctask mkhost')
+        mock_exec.side_effect = err
+        ex = self.assertRaises(processutils.ProcessExecutionError,
+                               self.manager._run_ssh,
+                               ['svctask', 'mkhost'])
+        self.assertIs(err, ex)
+        mock_exec.assert_called_once()
+
+    @mock.patch.object(processutils, 'ssh_execute')
+    def test_run_ssh_converts_non_process_error(self, mock_exec):
+        mock_exec.side_effect = paramiko.SSHException('connection lost')
+        ex = self.assertRaises(processutils.ProcessExecutionError,
+                               self.manager._run_ssh,
+                               ['svcinfo', 'lssystem'])
+        self.assertEqual(-1, ex.exit_code)
+        self.assertEqual('', ex.stdout)
+        self.assertEqual('Error running SSH command', ex.stderr)
+        self.assertEqual('svcinfo lssystem', ex.cmd)
+        mock_exec.assert_called_once()
+
+
 @ddt.ddt
 class StorwizeSVCReplicationTestCase(test.TestCase):
     @mock.patch.object(time, 'sleep')
@@ -12184,7 +12284,7 @@ class StorwizeSVCReplicationTestCase(test.TestCase):
         self.mock_object(storwize_svc_common.StorwizeHelpers,
                          'execute_cinder_cli', return_value='')
 
-        def _run_ssh_aux(cmd, check_exit_code=True, attempts=1):
+        def _run_ssh_aux(cmd, check_exit_code=True):
             utils.check_ssh_injection(cmd)
             if len(cmd) > 2 and cmd[1] == 'lssystem':
                 cmd[1] = 'lssystem_aux'
