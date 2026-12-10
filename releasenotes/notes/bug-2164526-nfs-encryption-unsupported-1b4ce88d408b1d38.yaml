@@ -1,0 +1,12 @@
+---
+fixes:
+  - |
+    `Bug #2164526 <https://bugs.launchpad.net/cinder/+bug/2164526>`_:
+    The NFS driver now rejects encrypted volumes when they are created.
+    Cinder previously wrote encrypted qcow2 volumes that os-brick would
+    overwrite with raw LUKS on the first attach.
+upgrade:
+  - |
+    Creating a new encrypted NFS volume now fails with
+    ``VolumeDriverException``. Existing volumes are not changed, and
+    unencrypted NFS volumes are unaffected.

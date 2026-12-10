@@ -134,8 +134,6 @@ class NfsDriver(remotefs.RemoteFSSnapDriverDistributed):
                 self.configuration.max_over_subscription_ratio,
                 supports_auto=supports_auto_mosr))
 
-        self._supports_encryption = True
-
     @staticmethod
     def get_driver_options() -> list:
         return nfs_opts + remotefs.nas_opts

@@ -862,6 +862,21 @@ class NfsDriverTestCase(test.TestCase):
                              result['provider_location'])
             mock_find_share.assert_called_once_with(volume)
 
+    def test_create_encrypted_volume_not_supported(self):
+        """Encrypted volumes must fail before touching storage."""
+        self._set_driver()
+        drv = self._driver
+        drv._ensure_shares_mounted = mock.Mock()
+        drv._find_share = mock.Mock(return_value=self.TEST_NFS_EXPORT1)
+        drv._do_create_volume = mock.Mock()
+        volume = self._simple_encrypted_volume()
+
+        self.assertRaises(exception.VolumeDriverException,
+                          drv.create_volume, volume)
+        self.assertFalse(drv._ensure_shares_mounted.called)
+        self.assertFalse(drv._find_share.called)
+        self.assertFalse(drv._do_create_volume.called)
+
     def test_delete_volume(self):
         """delete_volume simple test case."""
         self._set_driver()
