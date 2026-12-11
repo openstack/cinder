@@ -445,6 +445,90 @@ class NfsDriver(remotefs.RemoteFSSnapDriverDistributed):
         virt_size = int(data.virtual_size / units.Gi)
         return virt_size == size
 
+    def _get_volume_format(self, volume: objects.Volume) -> str:
+        """Determine the expected disk format for the volume."""
+        vol_format = None
+        admin_metadata = None
+        if isinstance(volume, objects.Volume):
+            with volume.obj_as_admin():
+                admin_metadata = volume.admin_metadata
+        else:
+            admin_metadata = volume.get('admin_metadata')
+
+        if admin_metadata and 'format' in admin_metadata:
+            vol_format = admin_metadata['format']
+        elif getattr(self.configuration, 'nfs_qcow2_volumes', False) is True:
+            vol_format = 'qcow2'
+        else:
+            vol_format = 'raw'
+
+        if vol_format not in ('raw', 'qcow2'):
+            msg = _('nfs volume must be a valid raw or qcow2 image.')
+            raise exception.InvalidVolume(reason=msg)
+
+        return vol_format
+
+    def copy_image_to_volume(self,
+                             context: context.RequestContext,
+                             volume: objects.Volume,
+                             image_service: Any,
+                             image_id: str,
+                             disable_sparse: bool = False) -> None:
+        """Fetch the image from image_service and write it to the volume."""
+        if isinstance(volume, objects.Volume):
+            encrypted = volume.encryption_key_id is not None
+        else:
+            encrypted = volume.get('encryption_key_id') is not None
+        destination_format = self._get_volume_format(volume)
+
+        if destination_format == 'qcow2' and not encrypted:
+            volume_path = self.local_path(volume)
+            image_utils.fetch_to_volume_format(
+                context,
+                image_service,
+                image_id,
+                volume_path,
+                destination_format,
+                self.configuration.volume_dd_blocksize,
+                size=volume.size,
+                run_as_root=self._execute_as_root,
+                disable_sparse=disable_sparse)
+
+            self._set_rw_permissions(volume_path)
+
+            image_utils.resize_image(volume_path,
+                                     volume.size,
+                                     run_as_root=self._execute_as_root,
+                                     file_format=destination_format)
+
+            data = self._qemu_img_info(volume_path,
+                                       volume.name,
+                                       img_format=destination_format)
+            if data.file_format != destination_format:
+                msg = (_('Volume format is %(actual_format)s, but expected '
+                         '%(volume_format)s.') %
+                       {'actual_format': data.file_format,
+                        'volume_format': destination_format})
+                raise exception.InvalidVolume(reason=msg)
+
+            virt_size = data.virtual_size // units.Gi
+            if virt_size != volume.size:
+                raise exception.ImageUnacceptable(
+                    image_id=image_id,
+                    reason=(_("Expected volume size was %d") % volume.size)
+                    + (_(" but size is now %d") % virt_size))
+
+            if isinstance(volume, objects.Volume):
+                with volume.obj_as_admin():
+                    if (volume.admin_metadata.get('format') !=
+                            destination_format):
+                        volume.admin_metadata['format'] = destination_format
+                        volume.save()
+        else:
+            super(NfsDriver, self).copy_image_to_volume(
+                context, volume, image_service, image_id,
+                disable_sparse=disable_sparse)
+
     def set_nas_security_options(self, is_new_cinder_install: bool) -> None:
         """Determine the setting to use for Secure NAS options.
 

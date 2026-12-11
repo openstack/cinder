@@ -548,6 +548,285 @@ class NfsDriverTestCase(test.TestCase):
                                             self.TEST_SIZE_IN_GB,
                                             run_as_root=True)
 
+    @mock.patch('cinder.objects.volume.Volume.save')
+    def test_create_qcow2_volume(self, mock_save):
+        self._set_driver(extra_confs=NFS_CONFIG2)
+        drv = self._driver
+        volume = self._simple_volume()
+
+        with mock.patch.object(
+                drv, '_create_qcow2_file') as mock_create_qcow2_file, \
+                mock.patch.object(
+                    drv, '_set_rw_permissions') as mock_set_rw_permissions:
+            drv._do_create_volume(volume)
+
+            mock_create_qcow2_file.assert_called_once_with(
+                drv.local_path(volume), volume.size)
+            mock_set_rw_permissions.assert_called_once_with(
+                drv.local_path(volume))
+            self.assertEqual('qcow2', volume.admin_metadata['format'])
+            mock_save.assert_called_once()
+
+    @ddt.data(('raw', False), ('qcow2', False), ('raw', True), ('qcow2', True))
+    @ddt.unpack
+    @mock.patch('cinder.objects.volume.Volume.save')
+    def test_copy_image_to_volume_qcow2(self, glance_disk_format,
+                                        disable_sparse, mock_save):
+        """Copy RAW or QCOW2 Glance image into a QCOW2 NFS volume."""
+        self._set_driver(extra_confs=NFS_CONFIG2)
+        drv = self._driver
+        volume = fake_volume.fake_volume_obj(
+            self.context,
+            size=self.TEST_SIZE_IN_GB,
+            provider_location=self.TEST_NFS_EXPORT1)
+        volume.admin_metadata = {'format': 'qcow2'}
+        test_img_source = 'volume-%s' % volume.id
+        self.mock_object(drv, 'local_path', return_value=test_img_source)
+        mock_set_perm = self.mock_object(drv, '_set_rw_permissions')
+
+        image_id = fake.IMAGE_ID
+        image_service = mock.Mock()
+        image_service.show.return_value = {
+            'id': image_id,
+            'disk_format': glance_disk_format,
+            'container_format': 'bare',
+            'size': 512 * units.Mi,
+        }
+
+        mock_fetch_fmt = self.mock_object(image_utils,
+                                          'fetch_to_volume_format')
+        mock_fetch_raw = self.mock_object(image_utils, 'fetch_to_raw')
+        mock_resize = self.mock_object(image_utils, 'resize_image')
+
+        img_out = QEMU_IMG_INFO_OUT2 % {
+            'volid': volume.id,
+            'size_b': self.TEST_SIZE_IN_GB * units.Gi,
+        }
+        info = imageutils.QemuImgInfo(img_out, format='json')
+        mock_qemu_info = self.mock_object(drv, '_qemu_img_info',
+                                          return_value=info)
+
+        drv.copy_image_to_volume(self.context, volume, image_service,
+                                 image_id, disable_sparse=disable_sparse)
+
+        mock_fetch_raw.assert_not_called()
+        mock_fetch_fmt.assert_called_once_with(
+            self.context,
+            image_service,
+            image_id,
+            test_img_source,
+            'qcow2',
+            drv.configuration.volume_dd_blocksize,
+            size=self.TEST_SIZE_IN_GB,
+            run_as_root=drv._execute_as_root,
+            disable_sparse=disable_sparse)
+        mock_set_perm.assert_called_once_with(test_img_source)
+        mock_resize.assert_called_once_with(
+            test_img_source,
+            self.TEST_SIZE_IN_GB,
+            run_as_root=drv._execute_as_root,
+            file_format='qcow2')
+        mock_qemu_info.assert_called_once_with(test_img_source,
+                                               volume.name,
+                                               img_format='qcow2')
+        self.assertEqual('qcow2', volume.admin_metadata['format'])
+        mock_save.assert_not_called()
+
+    @mock.patch('cinder.objects.volume.Volume.save')
+    def test_copy_image_to_volume_qcow2_updates_missing_admin_metadata(
+            self, mock_save):
+        """QCOW2 conversion populates admin_metadata['format'] if missing."""
+        self._set_driver(extra_confs=NFS_CONFIG2)
+        drv = self._driver
+        volume = fake_volume.fake_volume_obj(
+            self.context,
+            size=self.TEST_SIZE_IN_GB,
+            provider_location=self.TEST_NFS_EXPORT1)
+        volume.admin_metadata = {}
+        test_img_source = 'volume-%s' % volume.id
+        self.mock_object(drv, 'local_path', return_value=test_img_source)
+        self.mock_object(drv, '_set_rw_permissions')
+        self.mock_object(image_utils, 'fetch_to_volume_format')
+        self.mock_object(image_utils, 'resize_image')
+
+        img_out = QEMU_IMG_INFO_OUT2 % {
+            'volid': volume.id,
+            'size_b': self.TEST_SIZE_IN_GB * units.Gi,
+        }
+        info = imageutils.QemuImgInfo(img_out, format='json')
+        self.mock_object(drv, '_qemu_img_info', return_value=info)
+
+        drv.copy_image_to_volume(self.context, volume, mock.Mock(),
+                                 fake.IMAGE_ID)
+
+        self.assertEqual('qcow2', volume.admin_metadata['format'])
+        mock_save.assert_called_once()
+
+    def test_copy_image_to_volume_preserves_existing_raw_admin_metadata(self):
+        """Existing RAW volume format is preserved even if config is qcow2."""
+        self._set_driver(extra_confs=NFS_CONFIG2)
+        drv = self._driver
+        volume = fake_volume.fake_volume_obj(
+            self.context,
+            size=self.TEST_SIZE_IN_GB,
+            provider_location=self.TEST_NFS_EXPORT1)
+        volume.admin_metadata = {'format': 'raw'}
+        test_img_source = 'volume-%s' % volume.id
+        self.mock_object(drv, 'local_path', return_value=test_img_source)
+
+        mock_fetch_fmt = self.mock_object(image_utils,
+                                          'fetch_to_volume_format')
+        mock_fetch_raw = self.mock_object(image_utils, 'fetch_to_raw')
+        mock_resize = self.mock_object(image_utils, 'resize_image')
+        data = mock.Mock(virtual_size=self.TEST_SIZE_IN_GB * units.Gi)
+        self.mock_object(image_utils, 'qemu_img_info', return_value=data)
+
+        drv.copy_image_to_volume(self.context, volume, mock.Mock(),
+                                 fake.IMAGE_ID)
+
+        mock_fetch_fmt.assert_not_called()
+        mock_fetch_raw.assert_called_once_with(
+            self.context, mock.ANY, fake.IMAGE_ID, test_img_source,
+            drv.configuration.volume_dd_blocksize,
+            size=self.TEST_SIZE_IN_GB,
+            run_as_root=drv._execute_as_root,
+            disable_sparse=False)
+        mock_resize.assert_called_once_with(
+            test_img_source, self.TEST_SIZE_IN_GB,
+            run_as_root=drv._execute_as_root)
+        self.assertEqual('raw', volume.admin_metadata['format'])
+
+    @mock.patch('cinder.objects.volume.Volume.save')
+    def test_copy_image_to_volume_preserves_existing_qcow2_admin_metadata(
+            self, mock_save):
+        """Existing QCOW2 volume format is preserved even if config is raw."""
+        self._set_driver(extra_confs=NFS_CONFIG1)
+        drv = self._driver
+        volume = fake_volume.fake_volume_obj(
+            self.context,
+            size=self.TEST_SIZE_IN_GB,
+            provider_location=self.TEST_NFS_EXPORT1)
+        volume.admin_metadata = {'format': 'qcow2'}
+        test_img_source = 'volume-%s' % volume.id
+        self.mock_object(drv, 'local_path', return_value=test_img_source)
+        self.mock_object(drv, '_set_rw_permissions')
+
+        mock_fetch_fmt = self.mock_object(image_utils,
+                                          'fetch_to_volume_format')
+        mock_fetch_raw = self.mock_object(image_utils, 'fetch_to_raw')
+        mock_resize = self.mock_object(image_utils, 'resize_image')
+        img_out = QEMU_IMG_INFO_OUT2 % {
+            'volid': volume.id,
+            'size_b': self.TEST_SIZE_IN_GB * units.Gi,
+        }
+        info = imageutils.QemuImgInfo(img_out, format='json')
+        self.mock_object(drv, '_qemu_img_info', return_value=info)
+
+        drv.copy_image_to_volume(self.context, volume, mock.Mock(),
+                                 fake.IMAGE_ID)
+
+        mock_fetch_raw.assert_not_called()
+        mock_fetch_fmt.assert_called_once_with(
+            self.context, mock.ANY, fake.IMAGE_ID, test_img_source,
+            'qcow2', drv.configuration.volume_dd_blocksize,
+            size=self.TEST_SIZE_IN_GB,
+            run_as_root=drv._execute_as_root,
+            disable_sparse=False)
+        mock_resize.assert_called_once_with(
+            test_img_source, self.TEST_SIZE_IN_GB,
+            run_as_root=drv._execute_as_root,
+            file_format='qcow2')
+        mock_save.assert_not_called()
+
+    def test_copy_image_to_volume_qcow2_wrong_resulting_format(self):
+        """Raise InvalidVolume if converted file is not qcow2."""
+        self._set_driver(extra_confs=NFS_CONFIG2)
+        drv = self._driver
+        volume = fake_volume.fake_volume_obj(
+            self.context,
+            size=self.TEST_SIZE_IN_GB,
+            provider_location=self.TEST_NFS_EXPORT1)
+        volume.admin_metadata = {'format': 'qcow2'}
+        test_img_source = 'volume-%s' % volume.id
+        self.mock_object(drv, 'local_path', return_value=test_img_source)
+        self.mock_object(drv, '_set_rw_permissions')
+        self.mock_object(image_utils, 'fetch_to_volume_format')
+        self.mock_object(image_utils, 'resize_image')
+
+        img_out = QEMU_IMG_INFO_OUT1 % {
+            'volid': volume.id,
+            'size_b': self.TEST_SIZE_IN_GB * units.Gi,
+        }
+        info = imageutils.QemuImgInfo(img_out, format='json')
+        self.mock_object(drv, '_qemu_img_info', return_value=info)
+
+        self.assertRaises(exception.InvalidVolume,
+                          drv.copy_image_to_volume,
+                          self.context, volume, mock.Mock(), fake.IMAGE_ID)
+
+    def test_copy_image_to_volume_qcow2_wrong_virtual_size(self):
+        """Raise ImageUnacceptable if virtual size does not match volume."""
+        self._set_driver(extra_confs=NFS_CONFIG2)
+        drv = self._driver
+        volume = fake_volume.fake_volume_obj(
+            self.context,
+            size=self.TEST_SIZE_IN_GB,
+            provider_location=self.TEST_NFS_EXPORT1)
+        volume.admin_metadata = {'format': 'qcow2'}
+        test_img_source = 'volume-%s' % volume.id
+        self.mock_object(drv, 'local_path', return_value=test_img_source)
+        self.mock_object(drv, '_set_rw_permissions')
+        self.mock_object(image_utils, 'fetch_to_volume_format')
+        self.mock_object(image_utils, 'resize_image')
+
+        img_out = QEMU_IMG_INFO_OUT2 % {
+            'volid': volume.id,
+            'size_b': (self.TEST_SIZE_IN_GB + 1) * units.Gi,
+        }
+        info = imageutils.QemuImgInfo(img_out, format='json')
+        self.mock_object(drv, '_qemu_img_info', return_value=info)
+
+        self.assertRaises(exception.ImageUnacceptable,
+                          drv.copy_image_to_volume,
+                          self.context, volume, mock.Mock(), fake.IMAGE_ID)
+
+    def test_copy_image_to_volume_invalid_admin_metadata_format(self):
+        """Raise InvalidVolume if volume admin_metadata format is invalid."""
+        self._set_driver(extra_confs=NFS_CONFIG2)
+        drv = self._driver
+        volume = fake_volume.fake_volume_obj(
+            self.context,
+            size=self.TEST_SIZE_IN_GB,
+            provider_location=self.TEST_NFS_EXPORT1)
+        volume.admin_metadata = {'format': 'vmdk'}
+
+        self.assertRaises(exception.InvalidVolume,
+                          drv.copy_image_to_volume,
+                          self.context, volume, mock.Mock(), fake.IMAGE_ID)
+
+    def test_copy_image_to_volume_encrypted_falls_back_to_raw(self):
+        """Encrypted volumes do not use the unencrypted QCOW2 path."""
+        self._set_driver(extra_confs=NFS_CONFIG2)
+        drv = self._driver
+        volume = self._simple_encrypted_volume(size=self.TEST_SIZE_IN_GB)
+        volume.admin_metadata = {'format': 'qcow2'}
+        test_img_source = 'volume-%s' % volume.id
+        self.mock_object(drv, 'local_path', return_value=test_img_source)
+
+        mock_fetch_fmt = self.mock_object(image_utils,
+                                          'fetch_to_volume_format')
+        mock_fetch_raw = self.mock_object(image_utils, 'fetch_to_raw')
+        mock_resize = self.mock_object(image_utils, 'resize_image')
+        data = mock.Mock(virtual_size=self.TEST_SIZE_IN_GB * units.Gi)
+        self.mock_object(image_utils, 'qemu_img_info', return_value=data)
+
+        drv.copy_image_to_volume(self.context, volume, mock.Mock(),
+                                 fake.IMAGE_ID)
+
+        mock_fetch_fmt.assert_not_called()
+        mock_fetch_raw.assert_called_once()
+        mock_resize.assert_called_once()
+
     def test_get_mount_point_for_share(self):
         """_get_mount_point_for_share should calculate correct value."""
         self._set_driver()
