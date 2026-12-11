@@ -201,6 +201,20 @@ class NetAppDriverUtilsTestCase(test.TestCase):
         all_args = {'na_element': na_element}
         self.assertFalse(na_utils.trace_filter_func_api(all_args))
 
+    def test_trace_filter_func_rest_api(self):
+        na_utils.setup_api_trace_pattern('.*storage/luns.*')
+        all_args = {'url': 'https://host/api/storage/luns'}
+        self.assertTrue(na_utils.trace_filter_func_rest_api(all_args))
+
+    def test_trace_filter_func_rest_api_no_url(self):
+        all_args = {'method': 'post'}
+        self.assertTrue(na_utils.trace_filter_func_rest_api(all_args))
+
+    def test_trace_filter_func_rest_api_filtered(self):
+        na_utils.setup_api_trace_pattern('^/cluster/jobs')
+        all_args = {'url': 'https://host/api/storage/luns'}
+        self.assertFalse(na_utils.trace_filter_func_rest_api(all_args))
+
     def test_get_volume_extra_specs_no_type_id(self):
         fake_volume = {}
         self.mock_object(context, 'get_admin_context')

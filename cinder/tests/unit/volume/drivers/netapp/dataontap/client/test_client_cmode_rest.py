@@ -2002,6 +2002,20 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
 
         self.client._lun_update_by_path.assert_called_once_with(lun_path, body)
 
+    def test_do_direct_resize_by_uuid(self):
+        lun_path = f'/vol/{fake_client.VOLUME_NAMES[0]}/cinder-lun'
+        new_size_bytes = '1073741824'
+        mock_send = self.mock_object(self.client, 'send_request')
+        self.mock_object(self.client, '_lun_update_by_path')
+
+        self.client.do_direct_resize(
+            lun_path, new_size_bytes, uuid=fake_client.FAKE_UUID)
+
+        mock_send.assert_called_once_with(
+            '/storage/luns/%s' % fake_client.FAKE_UUID, 'patch',
+            body={'space.size': new_size_bytes})
+        self.client._lun_update_by_path.assert_not_called()
+
     @ddt.data(True, False)
     def test__get_lun_by_path(self, is_empty):
         lun_path = f'/vol/{fake_client.VOLUME_NAMES[0]}/cinder-lun'
@@ -2852,43 +2866,112 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
 
         self.assertAlmostEqual(expected_percent, result)
 
-    def test_clone_lun(self):
+    @ddt.data(201, client_cmode_rest.HTTP_ACCEPTED)
+    def test_clone_lun(self, http_code):
         self.client.vserver = fake.VSERVER_NAME
-
+        response = ({} if http_code == 201 else fake_client.JOB_RESPONSE_REST)
         expected_body = {
-            'svm': {
-                'name': fake.VSERVER_NAME
-            },
+            'svm': {'name': fake.VSERVER_NAME},
             'name': f'/vol/{fake.VOLUME_NAME}/{fake.SNAPSHOT_NAME}',
             'clone': {
                 'source': {
                     'name': f'/vol/{fake.VOLUME_NAME}/{fake.LUN_NAME}',
                 }
             },
-            'space': {
-                'guarantee': {
-                    'requested': True,
-                }
-            },
-            'qos_policy': {
-                'name': fake.QOS_POLICY_GROUP_NAME,
-            }
+            'space': {'guarantee': {'requested': True}},
+            'qos_policy': {'name': fake.QOS_POLICY_GROUP_NAME},
         }
+        mock_invoke = self.mock_object(
+            self.client.connection, 'invoke_successfully',
+            return_value=(http_code, response))
+        self.mock_object(
+            self.client.connection, 'get_last_location',
+            return_value='/api/storage/luns/%s' % fake_client.FAKE_UUID)
+        mock_wait = self.mock_object(self.client, '_wait_job_result')
+        mock_get_lun = self.mock_object(
+            self.client, 'get_lun_by_uuid',
+            return_value=[{'UUID': fake_client.FAKE_UUID}])
+        self.mock_object(self.client, '_validate_qos_policy_group')
 
-        mock_send_request = self.mock_object(
-            self.client, 'send_request', return_value=None)
-        mock_validate_policy = self.mock_object(
-            self.client, '_validate_qos_policy_group')
-
-        self.client.clone_lun(
+        lun_uuid = self.client.clone_lun(
             volume=fake.VOLUME_NAME, name=fake.LUN_NAME,
             new_name=fake.SNAPSHOT_NAME,
             qos_policy_group_name=fake.QOS_POLICY_GROUP_NAME,
             is_snapshot=True)
 
-        mock_validate_policy.assert_called_once_with(False)
-        mock_send_request.assert_called_once_with(
-            '/storage/luns', 'post', body=expected_body)
+        mock_invoke.assert_called_once_with(
+            '/storage/luns', 'post', body=expected_body,
+            enable_tunneling=True)
+        if http_code == client_cmode_rest.HTTP_ACCEPTED:
+            mock_wait.assert_called_once_with(
+                response['job']['_links']['self']['href'][4:])
+        else:
+            mock_wait.assert_not_called()
+        mock_get_lun.assert_called_once_with(fake_client.FAKE_UUID)
+        self.assertEqual(fake_client.FAKE_UUID, lun_uuid)
+
+    def test_clone_lun_missing_location(self):
+        self.client.vserver = fake.VSERVER_NAME
+        self.mock_object(
+            self.client.connection, 'invoke_successfully',
+            return_value=(201, {}))
+        self.mock_object(
+            self.client.connection, 'get_last_location', return_value=None)
+        self.mock_object(self.client, '_validate_qos_policy_group')
+        mock_get_lun = self.mock_object(self.client, 'get_lun_by_uuid')
+
+        lun_uuid = self.client.clone_lun(
+            volume=fake.VOLUME_NAME, name=fake.LUN_NAME,
+            new_name=fake.SNAPSHOT_NAME)
+        self.assertIsNone(lun_uuid)
+        mock_get_lun.assert_not_called()
+
+    @ddt.data(
+        ('https://10.0.0.1/api/storage/luns/' + fake_client.FAKE_UUID,
+         fake_client.FAKE_UUID),
+        ('/api/storage/luns/' + fake_client.FAKE_UUID,
+         fake_client.FAKE_UUID),
+        ('/api/cluster/jobs/' + fake_client.FAKE_UUID, None),
+        (None, None),
+        ('', None),
+    )
+    @ddt.unpack
+    def test_lun_uuid_from_location(self, location, expected):
+        self.assertEqual(
+            expected, self.client._lun_uuid_from_location(location))
+
+    def test_get_lun_by_uuid(self):
+        lun = fake_client.LUN_GET_ITER_REST['records'][0]
+        mock_send = self.mock_object(
+            self.client, 'send_request', return_value=lun)
+
+        result = self.client.get_lun_by_uuid(lun['uuid'])
+
+        mock_send.assert_called_once_with(
+            '/storage/luns/%s' % lun['uuid'], 'get',
+            query={'fields': client_cmode_rest.REST_LUN_FIELDS},
+            enable_tunneling=True)
+        self.assertEqual(1, len(result))
+        self.assertEqual(lun['uuid'], result[0]['UUID'])
+        self.assertEqual(lun['name'], result[0]['Path'])
+
+    def test_get_lun_by_uuid_missing(self):
+        self.assertRaises(
+            netapp_api.NaApiError, self.client.get_lun_by_uuid, None)
+        self.assertRaises(
+            netapp_api.NaApiError, self.client.get_lun_by_uuid, '')
+
+        self.mock_object(
+            self.client, 'send_request',
+            side_effect=netapp_api.NaApiError(code=4, message='not found'))
+        self.assertRaises(
+            netapp_api.NaApiError,
+            self.client.get_lun_by_uuid, fake_client.FAKE_UUID)
+
+        self.mock_object(self.client, 'send_request', return_value={})
+        self.assertRaises(
+            netapp_api.NaApiError,
+            self.client.get_lun_by_uuid, fake_client.FAKE_UUID)
 
     def test_clone_file_with_source_snapshot_dir_access_enabled(self):
         """clone_file uses .snapshot/ path when dir access is enabled."""
@@ -2993,7 +3076,15 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
             'space': {'guarantee': {'requested': True}},
         }
 
-        mock_send_request = self.mock_object(self.client, 'send_request')
+        mock_invoke = self.mock_object(
+            self.client.connection, 'invoke_successfully',
+            return_value=(201, {}))
+        self.mock_object(
+            self.client.connection, 'get_last_location',
+            return_value='/api/storage/luns/%s' % fake_client.FAKE_UUID)
+        self.mock_object(
+            self.client, 'get_lun_by_uuid',
+            return_value=[{'UUID': fake_client.FAKE_UUID}])
         self.mock_object(self.client, '_validate_qos_policy_group')
         self.mock_object(self.client, 'get_volume_snapshot_dir_access',
                          return_value=True)
@@ -3003,8 +3094,9 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
             new_name=fake.SNAPSHOT_NAME,
             source_snapshot=snap_name)
 
-        mock_send_request.assert_called_once_with(
-            '/storage/luns', 'post', body=expected_body)
+        mock_invoke.assert_called_once_with(
+            '/storage/luns', 'post', body=expected_body,
+            enable_tunneling=True)
 
     def test_clone_lun_with_source_snapshot_dir_access_disabled(self):
         """clone_lun uses private CLI when snapshot dir access is disabled."""

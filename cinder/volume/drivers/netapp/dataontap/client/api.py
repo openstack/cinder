@@ -48,6 +48,8 @@ EAPINOTFOUND = '13005'
 ESNAPSHOTNOTALLOWED = '13023'
 ESIS_CLONE_NOT_LICENSED = '14956'
 EOBJECTNOTFOUND = '15661'
+# ZAPI lun-copy-cancel when the destination LUN already exists.
+ELUNCOPYDESTEXISTS = '9312'
 ESOURCE_IS_DIFFERENT = '17105'
 ERELATION_EXISTS = '17122'
 ERELATION_NOT_QUIESCED = '17127'
@@ -677,6 +679,8 @@ REST_NO_SUCH_FILE = '6684674'
 REST_CLI_NO_SUCH_FILE = '917806'
 REST_NAMESPACE_EOBJECTNOTFOUND = ('72090006', '72090006')
 REST_HOST_ALREADY_MAPPED_TO_SUBSYSTEM = '72089705'
+# REST clone dest already exists as a LUN, namespace, or file.
+REST_CLONE_DEST_EXISTS = '1260136'
 
 
 class RestNaServer(object):
@@ -723,6 +727,8 @@ class RestNaServer(object):
         self._api_minor_version = None
         self._ontap_version = None
         self._timeout = None
+        # Concurrent REST calls on one client must not share Location.
+        self._local = threading.local()
 
         LOG.debug('Using REST with NetApp controller: %s', self._host)
 
@@ -907,7 +913,14 @@ class RestNaServer(object):
 
         code = response.status_code
         body = jsonutils.loads(response.content) if response.content else {}
+        # @trace_api logs this return value, so headers stay off it.
+        # requests header names are case-insensitive.
+        self._local.last_location = response.headers.get('Location')
         return code, body
+
+    def get_last_location(self):
+        """Return Location from the most recent REST response, if any."""
+        return getattr(self._local, 'last_location', None)
 
     def invoke_successfully(self, action_url, method, body=None, query=None,
                             enable_tunneling=False):
@@ -916,7 +929,8 @@ class RestNaServer(object):
         if query:
             action_url = self._add_query_params_to_url(action_url, query)
         url = self._get_base_url() + action_url
-        code, response = self.send_http_request(method, url, body, headers)
+        code, response = self.send_http_request(
+            method, url, body, headers)
 
         if not response.get('error'):
             return code, response

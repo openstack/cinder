@@ -1874,7 +1874,7 @@ class NetAppBlockStorageLibraryTestCase(test.TestCase):
             mock_get_lun_geometry.assert_not_called()
 
         mock_do_direct_resize.assert_called_once_with(
-            fake.LUN_METADATA['Path'], str(new_size_bytes))
+            fake.LUN_METADATA['Path'], str(new_size_bytes), uuid=None)
         self.assertFalse(mock_do_sub_clone_resize.called)
         self.assertEqual(str(new_size_bytes),
                          self.library.lun_table[fake.VOLUME['name']].size)
@@ -1923,7 +1923,7 @@ class NetAppBlockStorageLibraryTestCase(test.TestCase):
             mock_get_lun_geometry.assert_not_called()
 
         mock_do_direct_resize.assert_called_once_with(
-            fake.LUN_METADATA['Path'], str(new_size_bytes))
+            fake.LUN_METADATA['Path'], str(new_size_bytes), uuid=None)
         self.assertFalse(mock_do_sub_clone_resize.called)
         self.assertEqual(str(new_size_bytes),
                          self.library.lun_table[volume_copy['name']].size)
@@ -1973,7 +1973,7 @@ class NetAppBlockStorageLibraryTestCase(test.TestCase):
             mock_get_lun_geometry.assert_not_called()
             mock_do_sub_clone_resize.assert_not_called()
             mock_do_direct_resize.assert_called_once_with(
-                fake.LUN_METADATA['Path'], str(new_size_bytes))
+                fake.LUN_METADATA['Path'], str(new_size_bytes), uuid=None)
 
         self.assertEqual(str(new_size_bytes),
                          self.library.lun_table[fake.VOLUME['name']].size)
@@ -2026,7 +2026,7 @@ class NetAppBlockStorageLibraryTestCase(test.TestCase):
             self.library._extend_volume(volume_copy,
                                         new_size, fake.QOS_POLICY_GROUP_NAME)
             mock_do_direct_resize.assert_called_once_with(
-                fake.LUN_METADATA['Path'], str(new_size_bytes))
+                fake.LUN_METADATA['Path'], str(new_size_bytes), uuid=None)
             mock_do_sub_clone_resize.assert_not_called()
             mock_get_lun_geometry.assert_not_called()
             self.assertEqual(str(new_size_bytes),

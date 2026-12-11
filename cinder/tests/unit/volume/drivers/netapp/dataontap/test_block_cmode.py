@@ -367,6 +367,7 @@ class NetAppBlockStorageCmodeLibraryTestCase(test.TestCase):
         self.library._get_lun_attr = mock.Mock(return_value={'Volume':
                                                              'fakeLUN'})
         self.library.zapi_client = mock.Mock()
+        self.library.zapi_client.clone_lun.return_value = None
         lun = fake.FAKE_LUN_GET_ITER_RESULT
         self.library.zapi_client.get_lun_by_args.return_value = lun
         self.library._add_lun_to_table = mock.Mock()
@@ -388,6 +389,7 @@ class NetAppBlockStorageCmodeLibraryTestCase(test.TestCase):
         self.library._get_lun_attr = mock.Mock(return_value={'Volume':
                                                              'fakeLUN'})
         self.library.zapi_client = mock.Mock()
+        self.library.zapi_client.clone_lun.return_value = None
         lun = fake.FAKE_LUN_GET_ITER_RESULT
         self.library.zapi_client.get_lun_by_args.return_value = lun
         self.library._add_lun_to_table = mock.Mock()
@@ -409,6 +411,7 @@ class NetAppBlockStorageCmodeLibraryTestCase(test.TestCase):
         self.library._get_lun_attr = mock.Mock(return_value={'Volume':
                                                              'fakeLUN'})
         self.library.zapi_client = mock.Mock()
+        self.library.zapi_client.clone_lun.return_value = None
         self.library.lun_space_reservation = 'false'
         lun = fake.FAKE_LUN_GET_ITER_RESULT
         self.library.zapi_client.get_lun_by_args.return_value = lun
@@ -445,6 +448,55 @@ class NetAppBlockStorageCmodeLibraryTestCase(test.TestCase):
             dest_block=0, src_block=0, qos_policy_group_name=None,
             qos_policy_group_is_adaptive=False,
             source_snapshot=None, is_snapshot=True)
+
+    def test_clone_lun_prefers_uuid_lookup(self):
+        self.library._get_lun_attr = mock.Mock(
+            return_value={'Volume': 'fakeLUN'})
+        self.library.zapi_client = mock.Mock()
+        lun = fake.FAKE_LUN_GET_ITER_RESULT
+        self.library.zapi_client.clone_lun.return_value = fake.UUID1
+        self.library.zapi_client.get_lun_by_uuid.return_value = lun
+        self.library._add_lun_to_table = mock.Mock()
+
+        self.library._clone_lun('fakeLUN', 'newFakeLUN', 'false')
+
+        self.library.zapi_client.get_lun_by_uuid.assert_called_once_with(
+            fake.UUID1)
+        self.library.zapi_client.get_lun_by_args.assert_not_called()
+        self.library._add_lun_to_table.assert_called_once()
+
+    def test_clone_lun_raises_when_uuid_lookup_fails(self):
+        self.library._get_lun_attr = mock.Mock(
+            return_value={'Volume': 'fakeLUN'})
+        self.library.zapi_client = mock.Mock()
+        self.library.zapi_client.clone_lun.return_value = fake.UUID1
+        self.library.zapi_client.get_lun_by_uuid.side_effect = (
+            netapp_api.NaApiError(code=netapp_api.EOBJECTNOTFOUND,
+                                  message='not found'))
+
+        self.assertRaises(
+            exception.VolumeBackendAPIException,
+            self.library._clone_lun, 'fakeLUN', 'newFakeLUN', 'false')
+        self.library.zapi_client.get_lun_by_args.assert_not_called()
+        self.library.zapi_client.get_lun_by_uuid.assert_called_once_with(
+            fake.UUID1)
+
+    def test_clone_lun_path_lookup_without_uuid(self):
+        self.library._get_lun_attr = mock.Mock(
+            return_value={'Volume': 'fakeLUN'})
+        self.library.zapi_client = mock.Mock()
+        lun = fake.FAKE_LUN_GET_ITER_RESULT
+        self.library.zapi_client.clone_lun.return_value = None
+        self.library.zapi_client.get_lun_by_args.return_value = lun
+        self.library._add_lun_to_table = mock.Mock()
+
+        self.library._clone_lun('fakeLUN', 'newFakeLUN', 'false')
+
+        self.library.zapi_client.get_lun_by_uuid.assert_not_called()
+        self.library.zapi_client.get_lun_by_args.assert_called_once_with(
+            vserver=self.library.vserver,
+            path='/vol/fakeLUN/newFakeLUN')
+        self.library._add_lun_to_table.assert_called_once()
 
     def test__retry_clone_lun_success(self):
         self.library.zapi_client = mock.Mock()
@@ -2197,20 +2249,85 @@ class NetAppBlockStorageCmodeLibraryTestCase(test.TestCase):
             exception.VolumeBackendAPIException,
             self.library._wait_for_lun_copy_completion, fake.JOB_UUID)
 
-    @ddt.data(None, Exception('cancel failed'))
-    def test_wait_for_lun_copy_completion_timeout(self, cancel_error):
+    def test_wait_for_lun_copy_completion_timeout(self):
         self.library.configuration.netapp_lun_copy_timeout = 5
         self.mock_object(time, 'sleep')
         self.mock_object(
             self.zapi_client, 'get_lun_copy_status',
             return_value={'job-status': 'in-progress'})
-        mock_cancel = self.mock_object(
-            self.zapi_client, 'cancel_lun_copy', side_effect=cancel_error)
 
         self.assertRaises(
             exception.VolumeBackendAPIException,
             self.library._wait_for_lun_copy_completion, fake.JOB_UUID)
-        mock_cancel.assert_called_once_with(fake.JOB_UUID)
+
+    def test_cleanup_failed_lun_copy(self):
+        mock_cancel_lun_copy = self.mock_object(
+            self.zapi_client, 'cancel_lun_copy')
+        mock_destroy_lun = self.mock_object(self.zapi_client, 'destroy_lun')
+
+        self.library._cleanup_failed_lun_copy(
+            fake.JOB_UUID, fake.CROSS_POOL_DST_LUN_PATH)
+
+        mock_cancel_lun_copy.assert_called_once_with(fake.JOB_UUID)
+        mock_destroy_lun.assert_not_called()
+
+    @ddt.data(
+        netapp_api.NaApiError(code=netapp_api.ELUNCOPYDESTEXISTS),
+        netapp_api.NaApiError(code=netapp_api.REST_CLONE_DEST_EXISTS),
+        na_utils.NetAppDriverException(
+            'NetApp API failed. Reason - %s:%s' % (
+                netapp_api.ELUNCOPYDESTEXISTS, 'Destination LUN exists')),
+    )
+    def test_cleanup_failed_lun_copy_force_destroy_lun(self, cancel_error):
+        mock_cancel_lun_copy = self.mock_object(
+            self.zapi_client, 'cancel_lun_copy', side_effect=cancel_error)
+        mock_destroy_lun = self.mock_object(self.zapi_client, 'destroy_lun')
+        mock_get = self.mock_object(self.zapi_client, 'get_lun_by_args')
+
+        self.library._cleanup_failed_lun_copy(
+            fake.JOB_UUID, fake.CROSS_POOL_DST_LUN_PATH)
+
+        mock_cancel_lun_copy.assert_called_once_with(fake.JOB_UUID)
+        mock_get.assert_not_called()
+        mock_destroy_lun.assert_called_once_with(fake.CROSS_POOL_DST_LUN_PATH)
+
+    def test_cleanup_failed_lun_copy_error_on_force_destroy_lun(self):
+        mock_cancel_lun_copy = self.mock_object(
+            self.zapi_client, 'cancel_lun_copy',
+            side_effect=netapp_api.NaApiError(
+                code=netapp_api.ELUNCOPYDESTEXISTS))
+        mock_destroy_lun = self.mock_object(
+            self.zapi_client, 'destroy_lun',
+            side_effect=na_utils.NetAppDriverException)
+
+        self.library._cleanup_failed_lun_copy(
+            fake.JOB_UUID, fake.CROSS_POOL_DST_LUN_PATH)
+
+        mock_cancel_lun_copy.assert_called_once_with(fake.JOB_UUID)
+        mock_destroy_lun.assert_called_once_with(fake.CROSS_POOL_DST_LUN_PATH)
+
+    def test_cleanup_failed_lun_copy_error(self):
+        mock_cancel_lun_copy = self.mock_object(
+            self.zapi_client, 'cancel_lun_copy',
+            side_effect=na_utils.NetAppDriverException)
+        mock_destroy_lun = self.mock_object(self.zapi_client, 'destroy_lun')
+
+        self.library._cleanup_failed_lun_copy(
+            fake.JOB_UUID, fake.CROSS_POOL_DST_LUN_PATH)
+
+        mock_cancel_lun_copy.assert_called_once_with(fake.JOB_UUID)
+        mock_destroy_lun.assert_not_called()
+
+    def test_cleanup_failed_lun_copy_no_job(self):
+        mock_cancel_lun_copy = self.mock_object(
+            self.zapi_client, 'cancel_lun_copy')
+        mock_destroy_lun = self.mock_object(self.zapi_client, 'destroy_lun')
+
+        self.library._cleanup_failed_lun_copy(
+            None, fake.CROSS_POOL_DST_LUN_PATH)
+
+        mock_cancel_lun_copy.assert_not_called()
+        mock_destroy_lun.assert_called_once_with(fake.CROSS_POOL_DST_LUN_PATH)
 
     def test_wait_for_lun_copy_completion_backoff(self):
         self.library.configuration.netapp_lun_copy_timeout = 180
@@ -2273,6 +2390,8 @@ class NetAppBlockStorageCmodeLibraryTestCase(test.TestCase):
             side_effect=Exception('Copy failed'))
         mock_wait = self.mock_object(
             self.library, '_wait_for_lun_copy_completion')
+        mock_cleanup = self.mock_object(
+            self.library, '_cleanup_failed_lun_copy')
 
         self.assertRaises(
             exception.VolumeNotFound,
@@ -2281,6 +2400,29 @@ class NetAppBlockStorageCmodeLibraryTestCase(test.TestCase):
             fake.CROSS_POOL_SOURCE_LOCATION_INFO,
             fake.CROSS_POOL_DEST_LOCATION_INFO)
         mock_wait.assert_not_called()
+        mock_cleanup.assert_called_once_with(
+            None, fake.CROSS_POOL_DST_LUN_PATH)
+
+    def test_copy_lun_cross_aggregates_wait_failure(self):
+        self.library.vserver = fake.CROSS_POOL_VSERVER
+        self.mock_object(
+            self.zapi_client, 'start_lun_copy',
+            return_value=fake.JOB_UUID)
+        self.mock_object(
+            self.library, '_wait_for_lun_copy_completion',
+            side_effect=exception.VolumeBackendAPIException(data='Timeout'))
+        mock_cleanup = self.mock_object(
+            self.library, '_cleanup_failed_lun_copy')
+
+        self.assertRaises(
+            exception.VolumeNotFound,
+            self.library._copy_lun_cross_aggregates,
+            fake.CROSS_POOL_SRC_LUN_PATH, fake.CROSS_POOL_DST_LUN_PATH,
+            fake.CROSS_POOL_SOURCE_LOCATION_INFO,
+            fake.CROSS_POOL_DEST_LOCATION_INFO)
+
+        mock_cleanup.assert_called_once_with(
+            fake.JOB_UUID, fake.CROSS_POOL_DST_LUN_PATH)
 
     @ddt.data(False, True)
     def test_clone_across_pools_stats(self, enabled):

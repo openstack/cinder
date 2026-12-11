@@ -39,6 +39,12 @@ DELETED_PREFIX = 'deleted_cinder_'
 CG_NAME_PREFIX = 'cg_cinder_'
 DEFAULT_TIMEOUT = 15
 REST_SYNC_TIMEOUT = 15
+REST_LUN_FIELDS = (
+    'svm.name,location.volume.name,space.size,'
+    'location.qtree.name,name,os_type,'
+    'space.scsi_thin_provisioning_support_enabled,'
+    'space.guarantee.requested,uuid'
+)
 
 # Keys in this map are REST API's endpoints that the user shall have permission
 # in order to enable extra specs reported to Cinder's scheduler.
@@ -299,11 +305,7 @@ class RestClient(object, metaclass=volume_utils.TraceWrapperMetaclass):
         :param max_page_length: size of the page during pagination
         :param wait_on_accepted: if True, wait until the job finishes when
             HTTP code 202 (Accepted) is returned
-
-        :returns: parsed REST response
         """
-
-        response = None
 
         if method == 'get':
             response = self.get_records(
@@ -849,14 +851,57 @@ class RestClient(object, metaclass=volume_utils.TraceWrapperMetaclass):
 
         return lun_list
 
+    def _rest_lun_to_info(self, lun):
+        """Convert a REST LUN resource into the driver lun_info dict."""
+        lun_info = {
+            'Vserver': lun['svm']['name'],
+            'Volume': lun['location']['volume']['name'],
+            'Size': lun['space']['size'],
+            'Qtree': lun['location'].get('qtree', {}).get('name', ''),
+            'Path': lun['name'],
+            'OsType': lun.get('os_type', 'default'),
+            'SpaceReserved': lun['space']['guarantee']['requested'],
+            'SpaceAllocated': lun['space'][
+                'scsi_thin_provisioning_support_enabled'],
+            'UUID': lun['uuid'],
+            # NOTE(nahimsouza): Currently, ONTAP REST API does not have the
+            # 'block-size' in the response. By default, we are setting its
+            # value to 512, since traditional block size advertised by hard
+            # disks is 512 bytes.
+            'BlockSize': 512,
+        }
+        return lun_info
+
+    @staticmethod
+    def _lun_uuid_from_location(location):
+        """Return the UUID from a /storage/luns/<uuid> Location."""
+        if not location or '/storage/luns/' not in location:
+            return None
+        uuid = location.rstrip('/').rsplit('/', 1)[-1]
+        return uuid or None
+
+    def get_lun_by_uuid(self, uuid):
+        """Fetch one LUN with GET /storage/luns/{uuid}."""
+        if not uuid:
+            raise netapp_api.NaApiError(
+                netapp_api.EOBJECTNOTFOUND,
+                'LUN UUID is required')
+        response = self.send_request(
+            '/storage/luns/%s' % uuid, 'get',
+            query={'fields': REST_LUN_FIELDS},
+            enable_tunneling=True)
+        if not response or response.get('error') or not (
+                response.get('uuid') or response.get('name')):
+            raise netapp_api.NaApiError(
+                netapp_api.EOBJECTNOTFOUND,
+                'LUN %s not found' % uuid)
+        return [self._rest_lun_to_info(response)]
+
     def get_lun_by_args(self, **lun_info_args):
         """Retrieves LUN with specified args."""
 
         query = {
-            'fields': 'svm.name,location.volume.name,space.size,'
-                      'location.qtree.name,name,os_type,'
-                      'space.scsi_thin_provisioning_support_enabled,'
-                      'space.guarantee.requested,uuid'
+            'fields': REST_LUN_FIELDS,
         }
 
         if lun_info_args:
@@ -873,30 +918,8 @@ class RestClient(object, metaclass=volume_utils.TraceWrapperMetaclass):
         if response['num_records'] == '0':
             return []
 
-        lun_list = []
-        for lun in response['records']:
-            lun_info = {}
-            lun_info['Vserver'] = lun['svm']['name']
-            lun_info['Volume'] = lun['location']['volume']['name']
-            lun_info['Size'] = lun['space']['size']
-            lun_info['Qtree'] = \
-                lun['location'].get('qtree', {}).get('name', '')
-            lun_info['Path'] = lun['name']
-            lun_info['OsType'] = lun.get('os_type', 'default')
-            lun_info['SpaceReserved'] = lun['space']['guarantee']['requested']
-            lun_info['SpaceAllocated'] = \
-                lun['space']['scsi_thin_provisioning_support_enabled']
-            lun_info['UUID'] = lun['uuid']
-
-            # NOTE(nahimsouza): Currently, ONTAP REST API does not have the
-            # 'block-size' in the response. By default, we are setting its
-            # value to 512, since traditional block size advertised by hard
-            # disks is 512 bytes.
-            lun_info['BlockSize'] = 512
-
-            lun_list.append(lun_info)
-
-        return lun_list
+        return [self._rest_lun_to_info(lun)
+                for lun in response.get('records', [])]
 
     def get_lun_sizes_by_volume(self, volume_name):
         """"Gets the list of LUNs and their sizes from a given volume name"""
@@ -1764,13 +1787,17 @@ class RestClient(object, metaclass=volume_utils.TraceWrapperMetaclass):
                               'ex': ex,
                           })
 
-    def do_direct_resize(self, path, new_size_bytes, force=True):
-        """Resize the LUN."""
+    def do_direct_resize(self, path, new_size_bytes, force=True, uuid=None):
+        """Resize the LUN, by UUID when one is known."""
         seg = path.split("/")
         LOG.info('Resizing LUN %s directly to new size.', seg[-1])
 
-        body = {'name': path, 'space.size': new_size_bytes}
+        body = {'space.size': new_size_bytes}
+        if uuid:
+            self.send_request('/storage/luns/%s' % uuid, 'patch', body=body)
+            return
 
+        body['name'] = path
         self._lun_update_by_path(path, body)
 
     def _get_lun_by_path(self, path, fields=None):
@@ -2407,7 +2434,19 @@ class RestClient(object, metaclass=volume_utils.TraceWrapperMetaclass):
         if qos_policy_group_name:
             body['qos_policy'] = {'name': qos_policy_group_name}
 
-        self.send_request('/storage/luns', 'post', body=body)
+        # invoke_successfully returns the HTTP response and does not poll.
+        # Job polling lives in send_request, which would replace Location.
+        code, response = self.connection.invoke_successfully(
+            '/storage/luns', 'post', body=body, enable_tunneling=True)
+        location = self.connection.get_last_location()
+        if code == HTTP_ACCEPTED:
+            job_url = response['job']['_links']['self']['href'][4:]
+            self._wait_job_result(job_url)
+        uuid = self._lun_uuid_from_location(location)
+        if not uuid:
+            return None
+        self.get_lun_by_uuid(uuid)
+        return uuid
 
     def destroy_lun(self, path, force=True):
         """Destroys the LUN at the path."""

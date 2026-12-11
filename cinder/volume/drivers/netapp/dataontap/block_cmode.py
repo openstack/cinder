@@ -295,8 +295,9 @@ class NetAppBlockStorageCmodeLibrary(
         metadata = self._get_lun_attr(name, 'metadata')
         volume = metadata['Volume']
 
+        lun_uuid = None
         try:
-            self.zapi_client.clone_lun(
+            lun_uuid = self.zapi_client.clone_lun(
                 volume, name, new_name, space_reserved,
                 qos_policy_group_name=qos_policy_group_name,
                 src_block=src_block, dest_block=dest_block,
@@ -308,7 +309,7 @@ class NetAppBlockStorageCmodeLibrary(
         except netapp_api.NaApiError as e:
             with excutils.save_and_reraise_exception() as exc_context:
                 if 'Device busy' in e.message:
-                    self._retry_clone_lun(
+                    lun_uuid = self._retry_clone_lun(
                         volume, name, new_name, space_reserved,
                         qos_policy_group_name=qos_policy_group_name,
                         src_block=src_block, dest_block=dest_block,
@@ -321,10 +322,18 @@ class NetAppBlockStorageCmodeLibrary(
                     exc_context.reraise = False
 
         LOG.debug("Cloned LUN with new name %s", new_name)
-        lun = self.zapi_client.get_lun_by_args(vserver=self.vserver,
-                                               path='/vol/%s/%s'
-                                               % (volume, new_name))
-        if len(lun) == 0:
+        lun = None
+        try:
+            if lun_uuid:
+                lun = self.zapi_client.get_lun_by_uuid(lun_uuid)
+            else:
+                lun = self.zapi_client.get_lun_by_args(
+                    vserver=self.vserver,
+                    path='/vol/%s/%s' % (volume, new_name))
+        except netapp_api.NaApiError as e:
+            LOG.error("Failed to get cloned LUN %(name)s: %(error)s",
+                      {'name': new_name, 'error': e})
+        if not lun:
             msg = _("No cloned LUN named %s found on the filer")
             raise exception.VolumeBackendAPIException(data=msg % new_name)
 
@@ -472,7 +481,7 @@ class NetAppBlockStorageCmodeLibrary(
 
         for attempt in range(1, retries + 1):
             try:
-                self.zapi_client.clone_lun(
+                result = self.zapi_client.clone_lun(
                     volume, name, new_name, space_reserved,
                     qos_policy_group_name=qos_policy_group_name,
                     src_block=src_block, dest_block=dest_block,
@@ -482,7 +491,7 @@ class NetAppBlockStorageCmodeLibrary(
                     qos_policy_group_is_adaptive=qos_policy_group_is_adaptive,
                 )
                 LOG.info("LUN clone succeeded on attempt %s.", attempt)
-                break
+                return result
             except netapp_api.NaApiError as e:
                 if 'Device busy' in e.message:
                     LOG.debug("Attempt %s failed with device busy error."
@@ -495,6 +504,7 @@ class NetAppBlockStorageCmodeLibrary(
                     time.sleep(interval)
                 else:
                     raise netapp_api.NaApiError(e.code, e.message)
+        return None
 
     def _get_lun_location_info(self, lun_path):
         """Get location information for a LUN.
@@ -612,18 +622,60 @@ class NetAppBlockStorageCmodeLibrary(
             elapsed += poll_interval
             poll_interval = min(poll_interval * 2, max_poll_interval)
 
-        # Timeout reached
-        try:
-            self.zapi_client.cancel_lun_copy(job_uuid)
-            LOG.debug("Cancelled LUN copy job due to timeout: %(uuid)s",
-                      {'uuid': job_uuid})
-        except Exception as e:
-            LOG.warning("Failed to cancel LUN copy job %(uuid)s: %(error)s",
-                        {'uuid': job_uuid, 'error': e})
-
         msg = (_("LUN copy timeout: UUID=%(uuid)s, timeout=%(timeout)ss") %
                {'uuid': job_uuid, 'timeout': timeout})
         raise exception.VolumeBackendAPIException(data=msg)
+
+    def _is_lun_copy_dest_exists_error(self, error):
+        dest_exists_codes = (
+            netapp_api.ELUNCOPYDESTEXISTS,
+            netapp_api.REST_CLONE_DEST_EXISTS,
+        )
+        for err in (error,
+                    getattr(error, '__cause__', None),
+                    getattr(error, '__context__', None)):
+            if err is None:
+                continue
+            code = getattr(err, 'code', None)
+            if code is not None and str(code) in dest_exists_codes:
+                return True
+            for dest_exists in dest_exists_codes:
+                if ('Reason - %s:' % dest_exists) in str(err):
+                    return True
+        return False
+
+    def _cleanup_failed_lun_copy(self, job_uuid, dest_lun_path):
+        """Cancel a failed lun-copy, destroying the dest LUN if needed.
+
+        Cancel is refused with ELUNCOPYDESTEXISTS when the destination
+        LUN already exists; destroy it so a later create can succeed.
+        """
+        if job_uuid:
+            try:
+                self.zapi_client.cancel_lun_copy(job_uuid)
+                LOG.debug("Cancelled LUN copy job: %(uuid)s",
+                          {'uuid': job_uuid})
+                return
+            except Exception as e:
+                if not self._is_lun_copy_dest_exists_error(e):
+                    LOG.error("Failed to cancel LUN copy job %(uuid)s: "
+                              "%(error)s",
+                              {'uuid': job_uuid, 'error': e})
+                    return
+                LOG.error("LUN copy cancel failed; destination LUN exists: "
+                          "%(uuid)s", {'uuid': job_uuid})
+
+        if not dest_lun_path:
+            return
+
+        try:
+            self.zapi_client.destroy_lun(dest_lun_path)
+            LOG.debug("Deleted destination LUN after failed LUN copy: "
+                      "%(path)s", {'path': dest_lun_path})
+        except Exception as e:
+            LOG.error("Could not delete destination LUN %(path)s after "
+                      "failed LUN copy: %(error)s",
+                      {'path': dest_lun_path, 'error': e})
 
     def _copy_lun_cross_aggregates(self, source_lun_path, dest_lun_path,
                                    source_info, dest_info):
@@ -640,6 +692,7 @@ class NetAppBlockStorageCmodeLibrary(
         LOG.debug("Starting cross-pool LUN copy: %(src)s -> %(dst)s",
                   {'src': source_lun_path, 'dst': dest_lun_path})
 
+        job_uuid = None
         try:
             job_uuid = self.zapi_client.start_lun_copy(
                 lun_name=source_lun_name,
@@ -661,6 +714,7 @@ class NetAppBlockStorageCmodeLibrary(
         except Exception as e:
             LOG.debug("Cross-pool LUN copy failed: %(error)s",
                       {'error': e})
+            self._cleanup_failed_lun_copy(job_uuid, dest_lun_path)
             raise exception.VolumeNotFound(volume_id=source_lun_name)
 
     def _get_fc_target_wwpns(self, include_partner=True):
