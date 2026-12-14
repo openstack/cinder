@@ -509,17 +509,22 @@ class InfiniboxVolumeDriver(san.SanISCSIDriver):
         if not (connector and volume.multiattach and
                 volume.volume_attachment):
             return False
-        keys = ['system uuid']
-        if self._protocol == constants.FC:
-            keys.append('wwpns')
-        else:
-            keys.append('initiator')
-        for key in keys:
-            if not (key in connector and connector[key]):
-                continue
+        system_uuid = volume_utils.get_connector_system_uuid(connector)
+        if system_uuid:
             if sum(1 for attachment in volume.volume_attachment if
-                   attachment.connector and key in attachment.connector and
-                   attachment.connector[key] == connector[key]) > 1:
+                   volume_utils.get_connector_system_uuid(
+                       attachment.connector) == system_uuid) > 1:
+                LOG.debug('Volume %s is multiattached to system uuid %s',
+                          volume.name_id, system_uuid)
+                return True
+        if self._protocol == constants.FC:
+            key = 'wwpns'
+        else:
+            key = 'initiator'
+        if connector.get(key):
+            if sum(1 for attachment in volume.volume_attachment if
+                   attachment.connector and
+                   attachment.connector.get(key) == connector[key]) > 1:
                 LOG.debug('Volume %s is multiattached to %s %s',
                           volume.name_id, key, connector[key])
                 return True

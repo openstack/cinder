@@ -1373,6 +1373,18 @@ class VolumeUtilsTestCase(test.TestCase):
 
         self.assertFalse(result)
 
+    @ddt.data({'system_uuid': fake.UUID1},
+              {'system uuid': fake.UUID1},
+              {'system_uuid': fake.UUID1, 'system uuid': fake.UUID2})
+    def test_get_connector_system_uuid(self, connector):
+        self.assertEqual(fake.UUID1,
+                         volume_utils.get_connector_system_uuid(connector))
+
+    @ddt.data(None, {}, {'host': 'fake-host'}, {'system_uuid': ''},
+              {'system uuid': None})
+    def test_get_connector_system_uuid_missing(self, connector):
+        self.assertIsNone(volume_utils.get_connector_system_uuid(connector))
+
 
 @ddt.ddt
 class LogTracingTestCase(test.TestCase):

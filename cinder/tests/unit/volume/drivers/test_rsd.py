@@ -13,6 +13,7 @@
 import sys
 from unittest import mock
 
+import ddt
 import fixtures
 
 from cinder import exception
@@ -938,6 +939,7 @@ class RSDClientTestCase(test.TestCase):
         self.assertEqual((0, 0, 0, 0), stat_tuple)
 
 
+@ddt.ddt
 class RSDDriverTestCase(test_driver.BaseDriverTestCase):
     driver_name = "cinder.volume.drivers.rsd.RSDDriver"
 
@@ -1033,9 +1035,9 @@ class RSDDriverTestCase(test_driver.BaseDriverTestCase):
         stats = self.volume.driver.get_volume_stats(refresh=True)
         self.assertEqual(expected_stats, stats)
 
-    def test_initialize_connection(self):
-        mock_connector = {'system uuid':
-                          "281bbc50-e76f-40e7-a757-06b916a83d6f"}
+    @ddt.data('system uuid', 'system_uuid')
+    def test_initialize_connection(self, key):
+        mock_connector = {key: "281bbc50-e76f-40e7-a757-06b916a83d6f"}
         self.mock_dict['provider_location'] = self.resource_url
         self.mock_volume.__getitem__.side_effect = self.mock_dict.__getitem__
         self.rsd_client.get_node_url_by_uuid = mock.Mock(
@@ -1058,10 +1060,12 @@ class RSDDriverTestCase(test_driver.BaseDriverTestCase):
                                                              mock_connector)
 
         self.assertEqual(expected_conn_info, conn_info)
+        self.rsd_client.get_node_url_by_uuid.assert_called_once_with(
+            "281bbc50-e76f-40e7-a757-06b916a83d6f")
 
-    def test_initialize_connection_node_not_found(self):
-        mock_connector = {'system uuid':
-                          "281bbc50-e76f-40e7-a757-06b916a83d6f"}
+    @ddt.data('system uuid', 'system_uuid')
+    def test_initialize_connection_node_not_found(self, key):
+        mock_connector = {key: "281bbc50-e76f-40e7-a757-06b916a83d6f"}
         self.mock_dict['provider_location'] = self.resource_url
         self.mock_volume.__getitem__.side_effect = self.mock_dict.__getitem__
         self.rsd_client.get_node_url_by_uuid = mock.Mock(
@@ -1092,9 +1096,9 @@ class RSDDriverTestCase(test_driver.BaseDriverTestCase):
         self.rsd_client.attach_volume_to_node.assert_not_called()
         self.rsd_client.get_node_url_by_uuid.assert_not_called()
 
-    def test_terminate_connection(self):
-        mock_connector = {'system uuid':
-                          "281bbc50-e76f-40e7-a757-06b916a83d6f"}
+    @ddt.data('system uuid', 'system_uuid')
+    def test_terminate_connection(self, key):
+        mock_connector = {key: "281bbc50-e76f-40e7-a757-06b916a83d6f"}
         self.mock_dict['provider_location'] = self.resource_url
         self.mock_volume.__getitem__.side_effect = self.mock_dict.__getitem__
         self.rsd_client.get_node_url_by_uuid = mock.Mock(
@@ -1103,12 +1107,13 @@ class RSDDriverTestCase(test_driver.BaseDriverTestCase):
         self.volume.driver.terminate_connection(self.mock_volume,
                                                 mock_connector)
 
-        self.rsd_client.get_node_url_by_uuid.assert_called_once()
+        self.rsd_client.get_node_url_by_uuid.assert_called_once_with(
+            "281bbc50-e76f-40e7-a757-06b916a83d6f")
         self.rsd_client.detach_volume_from_node.assert_called_once()
 
-    def test_terminate_connection_no_node(self):
-        mock_connector = {'system uuid':
-                          "281bbc50-e76f-40e7-a757-06b916a83d6f"}
+    @ddt.data('system uuid', 'system_uuid')
+    def test_terminate_connection_no_node(self, key):
+        mock_connector = {key: "281bbc50-e76f-40e7-a757-06b916a83d6f"}
         self.mock_dict['provider_location'] = self.resource_url
         self.mock_volume.__getitem__.side_effect = self.mock_dict.__getitem__
         self.rsd_client.get_node_url_by_uuid = mock.Mock(

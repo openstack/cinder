@@ -1800,22 +1800,33 @@ class PureBaseVolumeDriverTestCase(PureBaseSharedDriverTestCase):
         model_updates, _ = self.driver.update_provider_info(vols, None)
         self.assertEqual(0, len(model_updates))
 
-    def test_generate_purity_host_name(self):
+    @ddt.data("system_uuid", "system uuid")
+    def test_generate_purity_host_name(self, key):
+        suffix = "-" + SYSTEM_UUID.replace("-", "") + "-cinder"
         connector = {
             "host": "really-long-string-thats-a-bit-too-long",
-            "system_uuid": SYSTEM_UUID
+            key: SYSTEM_UUID
         }
         result = self.driver._generate_purity_host_name(connector)
         self.assertTrue(result.startswith("really-long-string-that-"))
-        self.assertTrue(result.endswith("-cinder"))
+        self.assertTrue(result.endswith(suffix))
         self.assertEqual(63, len(result))
         self.assertTrue(bool(pure.GENERATED_NAME.match(result)))
         connector["host"] = "!@#$%^-invalid&*"
         result = self.driver._generate_purity_host_name(connector)
         self.assertTrue(result.startswith("invalid---"))
-        self.assertTrue(result.endswith("-cinder"))
+        self.assertTrue(result.endswith(suffix))
         self.assertEqual(49, len(result))
         self.assertIsNotNone(pure.GENERATED_NAME.match(result))
+
+    def test_generate_purity_host_name_no_system_uuid(self):
+        connector = {"host": "really-long-string-thats-a-bit-too-long"}
+        result = self.driver._generate_purity_host_name(connector)
+        self.assertTrue(result.startswith("really-long-string-that-"))
+        self.assertTrue(result.endswith("-cinder"))
+        self.assertEqual(63, len(result))
+        self.assertNotIn(SYSTEM_UUID.replace("-", ""), result)
+        self.assertTrue(bool(pure.GENERATED_NAME.match(result)))
 
     @mock.patch.object(volume_types, 'get_volume_type')
     @mock.patch(DRIVER_PATH + ".flasharray.VolumePost")

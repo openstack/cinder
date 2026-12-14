@@ -94,6 +94,13 @@ test_connector3 = dict(wwpns=None, initiator=None)
 test_attachment1 = mock.Mock(connector=test_connector)
 test_attachment2 = mock.Mock(connector=test_connector2)
 test_attachment3 = mock.Mock(connector=None)
+test_connector_system_uuid = {'system_uuid': fake.UUID1,
+                              'wwpns': None, 'initiator': None}
+test_connector_legacy_system_uuid = {'system uuid': fake.UUID1,
+                                     'wwpns': None, 'initiator': None}
+test_attachment_system_uuid = mock.Mock(connector=test_connector_system_uuid)
+test_attachment_legacy_system_uuid = mock.Mock(
+    connector=test_connector_legacy_system_uuid)
 
 
 def skip_driver_setup(func):
@@ -361,7 +368,14 @@ class InfiniboxDriverTestCase(InfiniboxDriverTestCaseBase):
               {'connector': test_connector, 'multiattach': True,
                'attachment': None},
               {'connector': test_connector, 'multiattach': True,
-               'attachment': [test_attachment2, test_attachment3]})
+               'attachment': [test_attachment2, test_attachment3]},
+              {'connector': test_connector_system_uuid, 'multiattach': True,
+               'attachment': [test_attachment_system_uuid,
+                              test_attachment2]},
+              {'connector': test_connector_legacy_system_uuid,
+               'multiattach': True,
+               'attachment': [test_attachment_legacy_system_uuid,
+                              test_attachment3]})
     @ddt.unpack
     def test__is_volume_multiattached_negative(self, connector,
                                                multiattach, attachment):
@@ -1182,7 +1196,13 @@ class InfiniboxDriverTestCaseFC(InfiniboxDriverTestCaseBase):
     @ddt.data({'connector': test_connector,
                'attachment': [test_attachment1, test_attachment1]},
               {'connector': test_connector2,
-               'attachment': [test_attachment2, test_attachment2]})
+               'attachment': [test_attachment2, test_attachment2]},
+              {'connector': test_connector_system_uuid,
+               'attachment': [test_attachment_legacy_system_uuid,
+                              test_attachment_system_uuid]},
+              {'connector': test_connector_legacy_system_uuid,
+               'attachment': [test_attachment_system_uuid,
+                              test_attachment_legacy_system_uuid]})
     @ddt.unpack
     def test__is_volume_multiattached_positive(self, connector, attachment):
         volume = copy.deepcopy(test_volume)
@@ -1398,7 +1418,13 @@ class InfiniboxDriverTestCaseISCSI(InfiniboxDriverTestCaseBase):
     @ddt.data({'connector': test_connector,
                'attachment': [test_attachment1, test_attachment1]},
               {'connector': test_connector2,
-               'attachment': [test_attachment2, test_attachment2]})
+               'attachment': [test_attachment2, test_attachment2]},
+              {'connector': test_connector_system_uuid,
+               'attachment': [test_attachment_legacy_system_uuid,
+                              test_attachment_system_uuid]},
+              {'connector': test_connector_legacy_system_uuid,
+               'attachment': [test_attachment_system_uuid,
+                              test_attachment_legacy_system_uuid]})
     @ddt.unpack
     def test__is_volume_multiattached_positive(self, connector, attachment):
         volume = copy.deepcopy(test_volume)

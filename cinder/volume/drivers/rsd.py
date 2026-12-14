@@ -601,7 +601,7 @@ class RSDDriver(driver.VolumeDriver):
 
     @volume_utils.trace
     def initialize_connection(self, volume, connector, **kwargs):
-        uuid = connector.get("system uuid")
+        uuid = volume_utils.get_connector_system_uuid(connector)
         if not uuid:
             msg = _("initialize_connection error: no uuid available!")
             LOG.exception(msg)
@@ -636,7 +636,7 @@ class RSDDriver(driver.VolumeDriver):
             self.rsdClient.detach_all_node_connections_for_volume(volume_url)
             return
 
-        uuid = connector.get("system uuid")
+        uuid = volume_utils.get_connector_system_uuid(connector)
         if not uuid:
             msg = _("terminate_connection error: no uuid available!")
             LOG.exception(msg)

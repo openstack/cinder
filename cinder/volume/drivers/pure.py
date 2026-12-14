@@ -3312,16 +3312,14 @@ class PureBaseVolumeDriver(san.SanDriver):
     @staticmethod
     def _generate_purity_host_name(connector):
         """Return a valid Purity host name based on the name passed in."""
-        name = connector["host"]
-        if "system uuid" in connector:
-            system_id = str(connector["system uuid"]).replace("-", "")
+        name = connector["host"][:23]
+        system_uuid = volume_utils.get_connector_system_uuid(connector)
+        if system_uuid:
+            system_id = str(system_uuid).replace("-", "")
         else:
             system_id = uuid.uuid4().hex
-        if len(name) > 23:
-            name = name[0:23]
-        name = INVALID_CHARACTERS.sub("-", name)
-        name = name.lstrip("-")
-        return "{name}-{uuid}-cinder".format(name=name, uuid=system_id)
+        clean_name = INVALID_CHARACTERS.sub("-", name).lstrip("-")
+        return f"{clean_name}-{system_id}-cinder"
 
     @staticmethod
     def _connect_host_to_vol(array, host_name, vol_name):

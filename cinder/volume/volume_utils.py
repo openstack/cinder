@@ -1381,6 +1381,24 @@ def get_backend_configuration(backend_name, backend_opts=None):
     return config
 
 
+def get_connector_system_uuid(connector: Optional[dict]) -> Optional[str]:
+    """Return the host system UUID carried in an os-brick connector.
+
+    os-brick reports the DMI system UUID under the key ``system_uuid``.
+    Releases before the rename used ``system uuid`` and the connector is
+    built on the compute node, so a fleet with mixed os-brick versions
+    keeps sending both spellings.  Drivers must use this helper rather
+    than read either key directly.
+
+    :param connector: connector properties dictionary, may be None
+    :returns: the system UUID as a string, or None if there is none
+    """
+    if not connector:
+        return None
+    return (connector.get('system_uuid') or
+            connector.get('system uuid') or None)
+
+
 def brick_get_connector_properties(multipath: bool = False,
                                    enforce_multipath: bool = False):
     """Wrapper to automatically set root_helper in brick calls.
