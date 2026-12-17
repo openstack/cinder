@@ -326,10 +326,12 @@ class TestCase(testtools.TestCase):
     def _common_cleanup(self):
         """Runs after each test method to tear down test environment."""
 
-        # Stop any services (this stops RPC handlers)
+        # Stop services and wait for running RPC handlers to finish
+        # so they cannot use the DB after this test ends
         for x in self._services:
             try:
                 x.stop()
+                x.wait()
             except Exception:
                 pass
 
