@@ -142,7 +142,10 @@ class VZStorageTestCase(test.TestCase):
                           mock.sentinel.context)
 
     @ddt.data({'qemu_fmt': 'parallels', 'glance_fmt': 'ploop'},
-              {'qemu_fmt': 'qcow2', 'glance_fmt': 'qcow2'})
+              {'qemu_fmt': 'qcow2', 'glance_fmt': 'qcow2'},
+              {'qemu_fmt': 'vpc', 'glance_fmt': 'vhd'},
+              # raw stays iso. A gpt Glance image must not change this.
+              {'qemu_fmt': 'raw', 'glance_fmt': 'iso'})
     @ddt.unpack
     def test_initialize_connection(self, qemu_fmt, glance_fmt):
         drv = self._vz_driver

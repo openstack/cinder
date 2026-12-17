@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    Cinder accepts Glance images whose ``disk_format`` is ``gpt``.
+    ``qemu-img`` has no ``gpt`` format, so these images are passed to
+    ``qemu-img`` as ``raw``, the same way ``iso`` images are. Creating a
+    volume from a ``gpt`` image, and uploading a volume as a ``gpt`` image,
+    both use that mapping.
