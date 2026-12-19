@@ -1,0 +1,31 @@
+---
+features:
+  - |
+    HPE 3PAR driver `Bug #2162549
+    <https://bugs.launchpad.net/cinder/+bug/2162549>`_: Added support for
+    capacity based QoS on HPE Alletra MP version 10.6.0.x and later. QoS
+    limits and goals can now be defined per GB of volume capacity using the
+    following keys, either in QoS specs or as ``HPE:3PAR:`` prefixed volume
+    type extra specs:
+
+    * ``read_iops_sec_per_gb``, ``write_iops_sec_per_gb`` and
+      ``total_iops_sec_per_gb``: IOPS rate limit per GB.
+    * ``read_bytes_sec_per_gb``, ``write_bytes_sec_per_gb`` and
+      ``total_bytes_sec_per_gb``: bandwidth rate limit per GB, in bytes per
+      second.
+    * ``read_iops_sec_per_gb_min``, ``write_iops_sec_per_gb_min`` and
+      ``total_iops_sec_per_gb_min``: IOPS minimum goal per GB.
+    * ``read_bytes_sec_per_gb_min``, ``write_bytes_sec_per_gb_min`` and
+      ``total_bytes_sec_per_gb_min``: bandwidth minimum goal per GB, in
+      bytes per second.
+
+    The following restrictions apply:
+
+    * Values must be integers greater than zero.
+    * All capacity based keys in a single QoS rule must use the same I/O
+      direction (read, write or total).
+    * Capacity based keys cannot be combined with ``minIOPS``, ``maxIOPS``,
+      ``minBWS`` or ``maxBWS`` in the same QoS rule. ``latency`` and
+      ``priority`` can still be used.
+    * Capacity based keys are rejected on backends older than HPE Alletra MP
+      10.6.0.x.
