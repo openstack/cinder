@@ -83,6 +83,24 @@ class VolumeInitHostTestCase(base.BaseVolumeTestCase):
         self.volume.delete_volume(self.context, vol3)
         self.volume.delete_volume(self.context, vol4)
 
+    def test_backfill_managed_volume_fields(self):
+        service = tests_utils.create_service(
+            self.context, {'binary': 'cinder-volume'})
+        self.volume.service_uuid = service.uuid
+        self.volume._driver_shares_targets = mock.Mock(return_value=False)
+        vol = tests_utils.create_volume(
+            self.context, host=CONF.host, service_uuid=None,
+            shared_targets=True)
+        self.volume._backfill_managed_volume_fields(vol)
+        vol.refresh()
+        self.assertEqual(service.uuid, vol.service_uuid)
+        self.assertFalse(vol.shared_targets)
+
+        # Volumes that are already complete are left alone
+        self.volume._driver_shares_targets.reset_mock()
+        self.volume._backfill_managed_volume_fields(vol)
+        self.volume._driver_shares_targets.assert_not_called()
+
     def test_init_host_count_allocated_capacity_batch_retrieval(self):
         old_val = CONF.init_host_max_objects_retrieval
         CONF.init_host_max_objects_retrieval = 1

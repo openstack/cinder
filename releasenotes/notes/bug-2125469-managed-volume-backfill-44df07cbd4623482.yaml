@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    `Bug #2125469 <https://bugs.launchpad.net/cinder/+bug/2125469>`_:
+    Fixed existing managed volumes that have no ``service_uuid`` or have a
+    NULL ``shared_targets``. Both fields are set when the cinder-volume
+    service starts. The ``cinder-manage volume update_service`` command also
+    sets ``service_uuid`` on volumes that have none.
