@@ -59,6 +59,10 @@ class ManageVolumeTestCase(base.BaseVolumeTestCase):
             return_value=volume_object)
         mock_update_volume_stats = self.mock_object(
             self.manager, '_update_stats_for_managed')
+        self.manager.service_uuid = fake.UUID1
+        mock_driver_shares_targets = self.mock_object(
+            self.manager, '_driver_shares_targets', return_value=True)
+        mock_save = self.mock_object(volume_object, 'save')
 
         result = self.manager.manage_existing(self.context, volume_object)
 
@@ -67,6 +71,10 @@ class ManageVolumeTestCase(base.BaseVolumeTestCase):
                                                      volume_object,
                                                      None)
         mock_update_volume_stats.assert_called_once_with(volume_object)
+        mock_driver_shares_targets.assert_called_once_with()
+        mock_save.assert_called_once_with()
+        self.assertEqual(fake.UUID1, volume_object.service_uuid)
+        self.assertTrue(volume_object.shared_targets)
 
     def test_manage_existing_with_volume_object(self):
         volume_object = self._stub_volume_object_get(self)
@@ -76,6 +84,10 @@ class ManageVolumeTestCase(base.BaseVolumeTestCase):
             return_value=volume_object)
         mock_update_volume_stats = self.mock_object(
             self.manager, '_update_stats_for_managed')
+        self.manager.service_uuid = fake.UUID1
+        self.mock_object(
+            self.manager, '_driver_shares_targets', return_value=True)
+        self.mock_object(volume_object, 'save')
 
         result = self.manager.manage_existing(
             self.context, volume_object)
@@ -86,6 +98,25 @@ class ManageVolumeTestCase(base.BaseVolumeTestCase):
                                                      volume_object,
                                                      None)
         mock_update_volume_stats.assert_called_once_with(volume_object)
+
+    def test_manage_existing_no_service_uuid(self):
+        """Test manage_existing when service_uuid is None."""
+        volume_object = self._stub_volume_object_get(self)
+        self.mock_object(
+            self.manager, '_run_manage_existing_flow_engine',
+            return_value=volume_object)
+        self.mock_object(self.manager, '_update_stats_for_managed')
+        self.manager.service_uuid = None
+        self.mock_object(
+            self.manager, '_driver_shares_targets', return_value=False)
+        mock_save = self.mock_object(volume_object, 'save')
+
+        result = self.manager.manage_existing(self.context, volume_object)
+
+        self.assertEqual(fake.VOLUME_ID, result)
+        mock_save.assert_called_once_with()
+        self.assertIsNone(volume_object.service_uuid)
+        self.assertFalse(volume_object.shared_targets)
 
     def test_run_manage_existing_flow_engine(self):
         mock_volume = mock.Mock()
