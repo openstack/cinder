@@ -597,6 +597,7 @@ class VolumeManager(manager.CleanableManager,
                     if volume['host']:
                         # calculate allocated capacity for driver
                         self._count_allocated_capacity(ctxt, volume)
+                        self._backfill_managed_volume_fields(volume)
 
                         try:
                             if volume['status'] in ['in-use']:
@@ -860,6 +861,23 @@ class VolumeManager(manager.CleanableManager,
 
         LOG.info("Created volume successfully.", resource=volume)
         return volume.id
+
+    def _backfill_managed_volume_fields(self, volume) -> None:
+        """Set fields that manage_existing used to leave unset.
+
+        shared_targets is recomputed only together with a missing
+        service_uuid or when it is NULL, so values set by create are kept.
+        """
+        if not self.service_uuid or (volume.service_uuid and
+                                     volume.shared_targets is not None):
+            return
+        try:
+            volume.service_uuid = volume.service_uuid or self.service_uuid
+            volume.shared_targets = self._driver_shares_targets()
+            volume.save()
+        except Exception:
+            LOG.exception("Failed to update service_uuid and shared_targets.",
+                          resource=volume)
 
     def _driver_shares_targets(self):
         """Report if driver shares targets and needs locking on connecing side.

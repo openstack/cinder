@@ -173,7 +173,8 @@ existing cinder-volume host(s) are upgraded. In some cases, rows in the
 volumes table keep references to the old service, which can prevent the old
 services from being deleted when the database is purged. This command makes
 sure that all volumes have updated service references for all volumes on all
-cinder-volume hosts.
+cinder-volume hosts. It also sets the service reference on volumes that have
+none, such as volumes managed before the Indri release.
 
 Cinder Host
 ~~~~~~~~~~~

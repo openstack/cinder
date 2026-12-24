@@ -939,10 +939,16 @@ class DBAPIVolumeTestCase(BaseTest):
         utils.create_service(
             self.ctxt,
             {'uuid': service_uuid_2, 'host': alt_host, 'binary': binary})
+        # Create a volume with no service_uuid (e.g. a managed volume)
+        db.volume_create(self.ctxt, {
+            'service_uuid': None,
+            'host': host + '#pool',
+            'volume_type_id': fake.VOLUME_TYPE_ID})
         db.volume_update_all_by_service(self.ctxt)
         volumes = db.volume_get_all(self.ctxt)
+        self.assertEqual(6, len(volumes))
         for volume in volumes:
-            if volume.host == host:
+            if volume.host.startswith(host):
                 self.assertEqual(service_uuid_1, volume.service_uuid)
             elif volume.host == alt_host:
                 self.assertEqual(service_uuid_2, volume.service_uuid)

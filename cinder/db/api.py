@@ -2878,7 +2878,10 @@ def volume_update_all_by_service(context):
         query = query.filter(
             _filter_host(
                 models.Volume.host, service.host),
-            models.Volume.service_uuid != service.uuid)
+            # SQL "NULL != x" is NULL, so match NULL explicitly (managed
+            # volumes were never given a service_uuid).
+            or_(models.Volume.service_uuid.is_(None),
+                models.Volume.service_uuid != service.uuid))
         query.update(
             {"service_uuid": service.uuid}, synchronize_session=False)
 
